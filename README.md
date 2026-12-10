@@ -1,15 +1,16 @@
-# MAD WORLD Frontend Preview
+# MAD WORLD
 
-Responsive Korean/English frontend for MAD WORLD. Includes five Supabase-backed worlds, anonymous player sessions, realtime lobby rosters, private role draws, and stored votes.
+A Korean/English multiplayer game MVP deployed on Vercel with Supabase Auth, Postgres RPCs, and Realtime. WORLD 01 (GENESIS) is the active server.
 
-## Included screens
+## Play flow
 
-- Landing page and optional nickname input
-- Five world/server selection
-- Recruitment lobby with illustrative player roster
-- Secret role card reveal
-- Game dashboard with sample law voting, happiness meter, market chart, stock trading, and player assets
-- Mock results and leaderboard
+- Join with an optional nickname using an anonymous Supabase Auth session.
+- See the real lobby roster and server count; a 30-second recruitment countdown starts with the first player.
+- Reveal a per-player secret role. The role is stored server-side and is restored on reconnect.
+- Play a five-minute match with 46 bills. Vote windows, round settlement, happiness, stock prices, and cash/share trading are validated by Postgres functions.
+- Reconnect to the same lobby and see the server's elapsed time and game state.
+
+The frontend is responsive and supports Korean and English. Card art is stored as separate PNG files in `public/cards/`.
 
 ## Run locally
 
@@ -19,8 +20,12 @@ From this directory:
 python3 -m http.server 4173
 ```
 
-Open `http://localhost:4173` in a browser.
+Open `http://localhost:4173`.
 
-The Vercel deployment reads SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in its /api/config function. The browser uses anonymous Supabase Auth; secret roles are assigned by a database RPC and stored under row-level security. Do not put a service-role key in browser code.
+Vercel's `/api/config` function reads `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. Enable Anonymous Sign-Ins in Supabase Auth settings for guest play. Never put a service-role key in browser code.
 
-The current prototype persists room membership, role draws, and votes. Stock prices and trades remain demo data.
+## Database
+
+Apply the SQL migrations in `supabase/migrations/`. Game data uses the `mad_world_*` tables and server-side RPCs. Secret roles are readable only by their owner; balances and holdings are server-validated. The user interface currently exposes WORLD 01 only. Matchmaking starts with one real player and does not add fake bots.
+
+This is an MVP. Only the implemented single-world match loop is live; role abilities, full role-specific victory adjudication, persistent historical records, and 250-player load testing are not complete.
