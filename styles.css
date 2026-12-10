@@ -142,3 +142,23 @@
   opacity: .45;
   cursor: default;
 }
+
+.player-pill.bot .avatar,
+.leader-row.bot .rank-number {
+  color: #aab8ff;
+}
+
+.lobby-count small {
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.lobby-bottom .recruitment-clock {
+  flex: 1;
+}
+
+.game-topline {
+  height: auto;
+  min-height: 37px;
+  gap: 8px;
+}

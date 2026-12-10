@@ -26,6 +26,6 @@ Vercel's `/api/config` function reads `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_K
 
 ## Database
 
-Apply the SQL migrations in `supabase/migrations/`. Game data uses the `mad_world_*` tables and server-side RPCs. Secret roles are readable only by their owner; balances and holdings are server-validated. The user interface currently exposes WORLD 01 only. Matchmaking starts with one real player and does not add fake bots.
+Apply the SQL migrations in `supabase/migrations/`. Game data uses the `mad_world_*` tables and server-side RPCs. Secret roles are readable only by their owner; balances and holdings are server-validated. The user interface currently exposes WORLD 01 only. The first human starts a 30-second countdown. When it ends, server-controlled bots fill the lobby to 15 if needed and cast one rule-based vote per round. A full lobby starts immediately. Bots are labeled in the roster and results.
 
 This is an MVP. Only the implemented single-world match loop is live; role abilities, full role-specific victory adjudication, persistent historical records, and 250-player load testing are not complete.
