@@ -630,4 +630,12 @@ OpenAI Developers+1
 
 핵심 목표는 실제로 한 판을 시작하고 종료할 수 있는 MVP다. 확정 규칙을 임의로 삭제·변경하지 않으며, 기술 제약이나 미구현 항목은 별도로 기록한다. Supabase·Vercel 등 외부 서비스 설정이나 실제 배포는 대회 규칙 및 승인된 환경에서 진행한다.
 
-현재 준비된 시각 시안 파일은 `/workspace/generated_images/`와 `/workspace/generated_images/individual_cards/` 아래에 있다. 프런트엔드 시연은 `/workspace/mad-world-frontend/`에 있으며, 로컬 예시 데이터를 사용한다. 실제 직업 배정은 서버 연결 전까지 보안이 보장되지 않으며, 투표·시장·자산과 멀티플레이도 실제 게임 서버와 연결되지 않았다.
+현재 준비된 시각 시안 파일은 `/workspace/generated_images/`와 `/workspace/generated_images/individual_cards/` 아래에 있다.
+
+### 현재 구현 상태 (2026-12-10)
+
+- 프런트엔드는 한국어·영어 전환을 지원하며, 카드별 PNG를 개별 파일로 사용한다.
+- Supabase의 별도 `mad_world_*` 테이블에 5개 서버, 대기실 참가자, 비밀 직업, 투표를 저장한다.
+- 익명 Supabase Auth 사용자만 대기실 참가와 투표를 할 수 있다. 비밀 직업은 본인만 읽을 수 있으며, 역할 추첨은 데이터베이스 함수에서 수행한다.
+- Vercel 배포는 Supabase URL과 publishable key를 서버 함수로 전달한다. service-role key는 브라우저로 보내지 않는다.
+- 주가·매매·실시간 경기 타이머·최종 정산은 아직 시연 데이터다. 이 빌드는 완성된 멀티플레이 게임이 아니다.

@@ -1,3 +1,5 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
 const roles = [
   { id: "alien", image: "public/cards/alien.png" },
   { id: "ai_robot", image: "public/cards/ai_robot.png" },
@@ -17,7 +19,7 @@ const roleLabels = {
   general_investor: ["일반 투자자", "General Investor"],
 };
 
-const rooms = [
+let rooms = [
   { id: "genesis", number: "01", name: "GENESIS", note: "THE BEGINNING", players: 18, tone: "lime" },
   { id: "nexus", number: "02", name: "NEXUS", note: "THE NETWORK", players: 26, tone: "cyan" },
   { id: "area51", number: "03", name: "AREA 51", note: "CLASSIFIED", players: 12, tone: "pink" },
@@ -130,8 +132,11 @@ const state = {
   screen: "home", lang: localStorage.getItem("mad-world-lang") === "en" ? "en" : "ko",
   nickname: "", roomId: "genesis", role: null, happiness: 50, cash: 1000000,
   holdings: {}, selectedStock: "HUMN", billIndex: 0, selectedVote: null,
+  lobbyId: null, backendReady: false, backendMessage: "",
+  userId: null, playerRoster: [], lobbyChannel: null,
   toast: "", toastTimer: null,
 };
+let supabase = null;
 
 const t = (key) => copy[key]?.[state.lang === "ko" ? 0 : 1] ?? key;
 const fmt = (value) => new Intl.NumberFormat(state.lang === "ko" ? "ko-KR" : "en-US").format(Math.round(value));
@@ -157,7 +162,11 @@ function worldsScreen() {
 function lobbyScreen() {
   const room = currentRoom();
   const avatars = ["M", "07", "K", "BOT", "R", "BOT", "J", "S", "BOT", "Y", "BOT", "A"];
-  return `<main class="screen sub-screen"><div class="lobby-header"><div><div class="eyebrow"><span class="eyebrow-line"></span>${t("lobbyTitle")}</div><h1>WORLD ${room.number}: <em>${room.name}</em></h1><p>${t("lobbySub")}</p></div><div class="lobby-count"><strong>18<span>/50</span></strong><small>${t("playersJoined")}</small></div></div><div class="lobby-panel"><div class="panel-heading"><span>${t("playersJoined")}</span><span class="mono">${t("minPlayers")} · <b class="lime">00:24</b></span></div><div class="player-grid">${avatars.map((avatar, i) => `<div class="player-pill ${i === 0 ? "you" : ""}"><span class="avatar avatar-${i % 5}">${avatar}</span><span>${i === 0 ? safe(state.nickname || (state.lang === "ko" ? "Player_07" : "Player_07")) : avatar === "BOT" ? `BOT_${String(i).padStart(2, "0")}` : ["OrbitFox", "MISO", "NightTrade", "ZeroDay", "BlueChip", "MoonCat", "K-Whale", "PixelBear", "Nova", "QuietRich"][i % 10]}</span>${i === 0 ? `<i>${t("currentPlayer")}</i>` : ""}</div>`).join("")}</div></div><div class="lobby-bottom"><div class="recruitment-clock"><span class="clock-ring">00:24</span><span><small>${t("waitingTimer")}</small><b>${t("minPlayers")}</b></span></div><button class="primary-button" data-action="role-screen"><span>${t("assignRole")}</span><b>↗</b></button></div><button class="text-button" data-action="worlds">← ${t("back")}</button></main>`;
+  const roster = state.backendReady
+    ? state.playerRoster.map((player, i) => ({ name: player.nickname, you: player.user_id === state.userId, index: i }))
+    : avatars.map((avatar, i) => ({ name: i === 0 ? (state.nickname || "Player_07") : avatar === "BOT" ? `BOT_${String(i).padStart(2, "0")}` : ["OrbitFox", "MISO", "NightTrade", "ZeroDay", "BlueChip", "MoonCat", "K-Whale", "PixelBear", "Nova", "QuietRich"][i % 10], you: i === 0, index: i }));
+  const count = state.backendReady ? roster.length : 18;
+  return `<main class="screen sub-screen"><div class="lobby-header"><div><div class="eyebrow"><span class="eyebrow-line"></span>${t("lobbyTitle")}</div><h1>WORLD ${room.number}: <em>${room.name}</em></h1><p>${t("lobbySub")}</p></div><div class="lobby-count"><strong>${count}<span>/50</span></strong><small>${t("playersJoined")}</small></div></div><div class="lobby-panel"><div class="panel-heading"><span>${t("playersJoined")}</span><span class="mono">${state.backendReady ? "SUPABASE REALTIME" : `${t("minPlayers")} · <b class="lime">00:24</b>`}</span></div><div class="player-grid">${roster.map((player) => `<div class="player-pill ${player.you ? "you" : ""}"><span class="avatar avatar-${player.index % 5}">${safe(player.name.slice(0, 3))}</span><span>${safe(player.name)}</span>${player.you ? `<i>${t("currentPlayer")}</i>` : ""}</div>`).join("")}</div></div><div class="lobby-bottom"><div class="recruitment-clock"><span class="clock-ring">00:24</span><span><small>${t("waitingTimer")}</small><b>${t("minPlayers")}</b></span></div><button class="primary-button" data-action="role-screen"><span>${t("assignRole")}</span><b>↗</b></button></div><button class="text-button" data-action="worlds">← ${t("back")}</button></main>`;
 }
 
 function roleScreen() {
@@ -190,8 +199,112 @@ function resultsScreen() {
 function render() {
   const screens = { home: homeScreen, worlds: worldsScreen, lobby: lobbyScreen, role: roleScreen, game: gameScreen, results: resultsScreen };
   const app = document.getElementById("app");
-  app.innerHTML = `${topbar()}${(screens[state.screen] || homeScreen)()}<footer class="footer"><span>© MAD WORLD</span><span>${t("tagline")}</span><span>FRONTEND MOCKUP · NO BACKEND</span></footer>${state.toast ? `<div class="toast">${state.toast}</div>` : ""}`;
+  app.innerHTML = `${topbar()}${(screens[state.screen] || homeScreen)()}<footer class="footer"><span>© MAD WORLD</span><span>${t("tagline")}</span><span>${state.backendReady ? "SUPABASE LIVE · 5 WORLDS" : "PREVIEW MODE"}</span></footer>${state.toast ? `<div class="toast">${state.toast}</div>` : ""}`;
   bindActions(app);
+}
+
+async function initBackend() {
+  try {
+    const response = await fetch("/api/config", { cache: "no-store" });
+    if (!response.ok) return;
+    const config = await response.json();
+    if (!config.supabaseUrl || !config.supabasePublishableKey) return;
+    supabase = createClient(config.supabaseUrl, config.supabasePublishableKey);
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) {
+      const { data, error } = await supabase.auth.signInAnonymously();
+      if (error) throw error;
+      state.userId = data.user?.id || null;
+    } else {
+      state.userId = session.user?.id || null;
+    }
+    const { data: servers, error: serverError } = await supabase.from("mad_world_servers").select("slug,name,capacity");
+    if (serverError) throw serverError;
+    if (servers?.length === 5) {
+      rooms = rooms.map((room) => {
+        const server = servers.find((item) => item.slug === room.id);
+        return server ? { ...room, name: server.name, capacity: server.capacity } : room;
+      });
+    }
+    state.backendReady = true;
+    state.backendMessage = "";
+    render();
+  } catch (error) {
+    state.backendReady = false;
+    state.backendMessage = error?.message || "Supabase connection unavailable";
+    console.warn("MAD WORLD backend is unavailable:", state.backendMessage);
+  }
+}
+
+async function joinRoom(serverSlug) {
+  const room = rooms.find((item) => item.id === serverSlug) || rooms[0];
+  state.nickname = document.getElementById("nickname")?.value.trim() || state.nickname || "Player_07";
+  if (supabase && state.backendReady) {
+    const { data, error } = await supabase.rpc("mad_world_join", {
+      p_server_slug: serverSlug,
+      p_nickname: state.nickname,
+    });
+    if (error) { flash(error.message); return; }
+    const joined = Array.isArray(data) ? data[0] : data;
+    state.lobbyId = joined?.lobby_id || null;
+    state.playerRoster = [];
+  } else {
+    state.lobbyId = null;
+  }
+  state.roomId = room.id;
+  state.role = null;
+  state.happiness = 50;
+  state.cash = 1000000;
+  state.holdings = {};
+  state.selectedStock = "HUMN";
+  state.billIndex = 0;
+  state.selectedVote = null;
+  state.screen = "lobby";
+  if (supabase && state.backendReady && state.lobbyId) {
+    await refreshRoster();
+    if (state.lobbyChannel) await supabase.removeChannel(state.lobbyChannel);
+    state.lobbyChannel = supabase.channel(`mad-world-lobby-${state.lobbyId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "mad_world_players", filter: `lobby_id=eq.${state.lobbyId}` }, () => { void refreshRoster(); })
+      .subscribe();
+  }
+  render();
+}
+
+async function refreshRoster() {
+  if (!supabase || !state.lobbyId) return;
+  const { data, error } = await supabase.from("mad_world_players")
+    .select("user_id,nickname,joined_at").eq("lobby_id", state.lobbyId).order("joined_at");
+  if (!error) {
+    state.playerRoster = data || [];
+    if (state.screen === "lobby") render();
+  }
+}
+
+async function drawRole() {
+  if (supabase && state.backendReady && state.lobbyId) {
+    const { data, error } = await supabase.rpc("mad_world_draw_role", { p_lobby_id: state.lobbyId });
+    if (error) { flash(error.message); return; }
+    state.role = data;
+  } else {
+    state.role = roles[Math.floor(Math.random() * roles.length)].id;
+  }
+  render();
+}
+
+async function submitVote(choice) {
+  if (state.selectedVote) return;
+  if (supabase && state.backendReady && state.lobbyId) {
+    const { error } = await supabase.rpc("mad_world_submit_vote", {
+      p_lobby_id: state.lobbyId,
+      p_round: state.billIndex + 1,
+      p_choice: choice,
+    });
+    if (error) { flash(error.message); return; }
+  }
+  state.selectedVote = choice;
+  const delta = { pass: 6, compromise: 1, reject: -5 }[choice];
+  state.happiness = Math.max(-150, Math.min(150, state.happiness + delta));
+  render();
 }
 
 function flash(message) {
@@ -208,12 +321,12 @@ function bindActions(root) {
     if (action === "language") { state.lang = el.dataset.lang; localStorage.setItem("mad-world-lang", state.lang); render(); return; }
     if (action === "home") { state.screen = "home"; render(); return; }
     if (action === "worlds") { const input = document.getElementById("nickname"); if (input) state.nickname = input.value.trim(); state.screen = "worlds"; render(); return; }
-    if (action === "join-room") { state.roomId = el.dataset.room; state.role = null; state.happiness = 50; state.cash = 1000000; state.holdings = {}; state.selectedStock = "HUMN"; state.billIndex = 0; state.selectedVote = null; state.screen = "lobby"; render(); return; }
+    if (action === "join-room") { void joinRoom(el.dataset.room); return; }
     if (action === "lobby") { state.screen = "lobby"; render(); return; }
     if (action === "role-screen") { state.screen = "role"; render(); return; }
-    if (action === "draw-role") { state.role = roles[Math.floor(Math.random() * roles.length)].id; render(); return; }
+    if (action === "draw-role") { void drawRole(); return; }
     if (action === "enter-game") { state.screen = "game"; render(); return; }
-    if (action === "vote") { if (state.selectedVote) return; state.selectedVote = el.dataset.vote; const delta = { pass: 6, compromise: 1, reject: -5 }[state.selectedVote]; state.happiness = Math.max(-150, Math.min(150, state.happiness + delta)); render(); return; }
+    if (action === "vote") { void submitVote(el.dataset.vote); return; }
     if (action === "next-bill") { if (state.billIndex >= 45) { state.screen = "results"; } else { state.billIndex += 1; state.selectedVote = null; } render(); return; }
     if (action === "select-stock") { state.selectedStock = el.dataset.stock; render(); return; }
     if (action === "buy") {
@@ -232,3 +345,4 @@ function bindActions(root) {
 }
 
 render();
+void initBackend();

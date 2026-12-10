@@ -1,6 +1,6 @@
 # MAD WORLD Frontend Preview
 
-Standalone responsive frontend mockup for the MAD WORLD game flow. Includes Korean/English copy and seven role card assets.
+Responsive Korean/English frontend for MAD WORLD. Includes five Supabase-backed worlds, anonymous player sessions, realtime lobby rosters, private role draws, and stored votes.
 
 ## Included screens
 
@@ -21,4 +21,6 @@ python3 -m http.server 4173
 
 Open `http://localhost:4173` in a browser.
 
-This is presentation code only. It uses local mock data. It does not connect to Supabase, provide real multiplayer, authenticate users, securely assign roles, run the 300-second game clock, or perform server-authoritative votes and trades. Role randomization happens in the browser and must not be used as the real game assignment system.
+The Vercel deployment reads SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in its /api/config function. The browser uses anonymous Supabase Auth; secret roles are assigned by a database RPC and stored under row-level security. Do not put a service-role key in browser code.
+
+The current prototype persists room membership, role draws, and votes. Stock prices and trades remain demo data.
