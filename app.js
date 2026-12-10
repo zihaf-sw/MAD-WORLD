@@ -98,6 +98,12 @@ const copy = {
   playersOnline: ["참가 현황", "PARTICIPANTS"],
   humanPlayers: ["실제 플레이어", "Human players"],
   botPlayers: ["봇", "Bots"],
+  worldChecking: ["서버 상태 확인 중", "Checking world status"],
+  worldEmpty: ["첫 참가자 대기 중", "Waiting for the first player"],
+  worldRecruiting: ["모집 종료까지", "Recruitment ends in"],
+  worldStarting: ["경기 시작 중", "Starting match"],
+  worldRunning: ["경기 종료까지", "Match ends in"],
+  playNewMatch: ["다시 플레이", "PLAY AGAIN"],
   botRecruitment: ["30초 후 부족한 자리는 봇으로 채워 15명으로 시작합니다.", "After 30 seconds, bots fill any open spots needed to reach 15."],
   start: ["게임 시작하기", "Enter MAD WORLD"],
   selectWorldTitle: ["어느 세계에 들어갈까요?", "Choose your world."],
@@ -176,7 +182,7 @@ const state = {
   screen: "home", lang: localStorage.getItem("mad-world-lang") === "en" ? "en" : "ko",
   nickname: localStorage.getItem("mad-world-nickname") || "", roomId: "genesis", role: null, happiness: 50, cash: 1000000,
   holdings: {}, tradeQuantity: "1", tradePending: false, selectedStock: "HUMN", billIndex: 0, selectedVote: null,
-  lobbyId: null, backendReady: false, backendMessage: "",
+  lobbyId: null, worldStatus: null, worldStatusPending: false, joining: false, backendReady: false, backendMessage: "",
   userId: null, playerRoster: [], lobbyChannel: null,
   gameState: null, market: {}, liveTimer: null, syncTimer: null, serverOffsetMs: 0,
   toast: "", toastTimer: null,
@@ -236,7 +242,7 @@ function topbar() {
 }
 
 function homeScreen() {
-  return `<main class="screen home-screen"><section class="home-copy"><div class="eyebrow"><span class="eyebrow-line"></span>${t("heroEyebrow")}</div><div class="title-lockup"><h1>MAD<br /><em>WORLD</em></h1><span class="title-index">001<br />—<br />∞</span></div><p class="home-tagline">${t("tagline")}</p><p class="home-description">${t("heroDescription")}</p><label class="nickname-label">${t("nickname")}<input id="nickname" maxlength="20" value="${safe(state.nickname)}" placeholder="${t("nicknamePlaceholder")}" autocomplete="nickname" /></label><button class="primary-button" data-action="worlds"><span>${t("chooseWorld")}</span><b>↗</b></button><div class="home-foot"><span><i class="pulse-dot"></i> WORLD 01 ONLINE</span><span>${participantBreakdown(rooms[0].humanCount ?? 0, rooms[0].botCount ?? 0)}</span></div></section><section class="home-visual"><div class="orbit orbit-a"></div><div class="orbit orbit-b"></div><div class="home-card-glow"></div><div class="hero-card-stack">${cardImage("card-back", "", "hero-card-back")}${cardImage("alien", roleLabel("alien"), "hero-card-front")}</div><div class="floating-chip chip-one">WORLD 01 <b>GENESIS</b></div><div class="floating-chip chip-two"><span>HAPPINESS INDEX</span><b>50 <i>↗</i></b></div><div class="visual-stamp">${t("demo")}<br />NO TRUST<br />NO MERCY</div></section></main>`;
+  return `<main class="screen home-screen"><section class="home-copy"><div class="eyebrow"><span class="eyebrow-line"></span>${t("heroEyebrow")}</div><div class="title-lockup"><h1>MAD<br /><em>WORLD</em></h1><span class="title-index">001<br />—<br />∞</span></div><p class="home-tagline">${t("tagline")}</p><p class="home-description">${t("heroDescription")}</p><label class="nickname-label">${t("nickname")}<input id="nickname" maxlength="20" value="${safe(state.nickname)}" placeholder="${t("nicknamePlaceholder")}" autocomplete="nickname" /></label><button class="primary-button" data-action="worlds"><span>${t("chooseWorld")}</span><b>↗</b></button><div class="home-foot"><span><i class="pulse-dot"></i> <span data-world-clock>${worldStatusText()}</span></span><span data-world-count>${participantBreakdown(rooms[0].humanCount ?? 0, rooms[0].botCount ?? 0)}</span></div></section><section class="home-visual"><div class="orbit orbit-a"></div><div class="orbit orbit-b"></div><div class="home-card-glow"></div><div class="hero-card-stack">${cardImage("card-back", "", "hero-card-back")}${cardImage("alien", roleLabel("alien"), "hero-card-front")}</div><div class="floating-chip chip-one">WORLD 01 <b>GENESIS</b></div><div class="floating-chip chip-two"><span>HAPPINESS INDEX</span><b>50 <i>↗</i></b></div><div class="visual-stamp">${t("demo")}<br />NO TRUST<br />NO MERCY</div></section></main>`;
 }
 
 function participantBreakdown(humanCount, botCount) {
@@ -249,9 +255,38 @@ function updateRoomOccupancy(status) {
   rooms[0].humanCount = Number(status.human_count ?? (rooms[0].players - rooms[0].botCount));
 }
 
+function worldStatusText() {
+  const status = state.worldStatus;
+  if (!status) return t("worldChecking");
+  if (status.status === "waiting") {
+    const remaining = timeLeft(status.recruitment_deadline);
+    if (remaining === 0) return t("worldStarting");
+    return `${t("worldRecruiting")} ${clockText(remaining)}`;
+  }
+  if (status.status === "running") {
+    return `${t("worldRunning")} ${clockText(timeLeft(status.ends_at))}`;
+  }
+  return t("worldEmpty");
+}
+
+async function refreshWorldStatus() {
+  if (!state.backendReady || state.worldStatusPending) return;
+  state.worldStatusPending = true;
+  try {
+    const { data, error } = await supabase.rpc("mad_world_get_server_status", { p_server_slug: "genesis" });
+    if (error || !data) return;
+    state.worldStatus = data;
+    if (data.server_now) state.serverOffsetMs = new Date(data.server_now).getTime() - Date.now();
+    updateRoomOccupancy(data);
+    tickLiveClocks();
+  } finally {
+    state.worldStatusPending = false;
+  }
+}
+
 function worldsScreen() {
   const room = rooms[0];
-  return `<main class="screen sub-screen"><div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span>${t("chooseWorld")}</div><h1>${t("selectWorldTitle")}</h1><p>${t("selectWorldSub")}</p></div><div class="world-grid"><article class="world-tile tone-lime selected"><button class="world-tile-button" data-action="join-room" data-room="${room.id}" aria-label="${room.name} ${t("join")}"><span class="tile-top"><span>WORLD 01</span><span class="tile-signal"><i class="pulse-dot"></i> ${t("playersOnline")}</span></span><span class="tile-name">${room.name}</span><span class="tile-note">${room.note}</span><span class="tile-bottom"><span><small>${t("occupancy")}</small><b>${room.players}<i> / ${room.capacity ?? 50}</i></b><small>${participantBreakdown(room.humanCount ?? 0, room.botCount ?? 0)}</small></span><span class="tile-arrow">↗</span></span></button></article></div><button class="text-button" data-action="home">← ${t("back")}</button></main>`;
+  return `<main class="screen sub-screen"><div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span>${t("chooseWorld")}</div><h1>${t("selectWorldTitle")}</h1><p>${t("selectWorldSub")}</p></div><div class="world-grid"><article class="world-tile tone-lime selected"><button class="world-tile-button" data-action="join-room" data-room="${room.id}" aria-label="${room.name} ${t("join")}"><span class="tile-top"><span>WORLD 01</span><span class="tile-signal"><i class="pulse-dot"></i> <span data-world-clock>${worldStatusText()}</span></span></span><span class="tile-name">${room.name}</span><span class="tile-note">${room.note}</span><span class="tile-bottom"><span><small>${t("occupancy")}</small><b><span data-world-occupancy>${room.players}</span><i> / ${room.capacity ?? 50}</i></b><small data-world-count>${participantBreakdown(room.humanCount ?? 0, room.botCount ?? 0)}</small></span><span class="tile-arrow">↗</span></span></button></article></div><button class="text-button" data-action="home">← ${t("back")}</button></main>`;
 }
 function lobbyScreen() {
   const room=currentRoom(); const game=state.gameState; const roster=state.playerRoster;
@@ -276,7 +311,7 @@ function gameScreen() {
 }
 function resultsScreen() {
   const room=currentRoom(); const rows=state.gameState?.results||[];
-  return `<main class="screen results-screen"><div class="results-hero"><div class="eyebrow"><span class="eyebrow-line"></span>${t("results")} · WORLD ${room.number}</div><h1>${state.lang==="ko"?"경기 종료":"MATCH COMPLETE"}</h1><p>${state.lang==="ko"?"서버가 최종 자산 순위를 정산했습니다.":"The server has settled final player assets."}</p></div><div class="results-summary"><div class="summary-card"><small>${t("finalHappiness")}</small><strong>${state.gameState?.happiness??0}</strong></div><div class="summary-card"><small>${t("yourMission")}</small><strong class="mission-result">${state.role?roleLabel(state.role):"—"}</strong></div></div><section class="leaderboard panel"><div class="leaderboard-heading"><div><div class="eyebrow">${t("leaderboard")}</div><h2>WORLD ${room.number}: ${room.name}</h2></div><span>${rows.length} ${t("players")}</span></div><div class="leaderboard-table"><div class="leader-row table-head"><span>${t("rank")}</span><span>${t("player")}</span><span>${t("role")}</span><span>${t("finalAssets")}</span></div>${rows.map((row,i)=>{const total=Number(row.cash)+Object.entries(row.holdings||{}).reduce((sum,[ticker,qty])=>sum+quote(ticker)*Number(qty),0);return `<div class="leader-row ${row.is_bot ? "bot" : row.user_id === state.userId ? "you" : ""}"><span class="rank-number">${String(i+1).padStart(2,"0")}</span><span>${safe(row.nickname)}</span><span>${row.role?roleLabel(row.role):"—"}</span><b>₵${fmt(total)}</b></div>`}).join("")}</div></section><div class="result-actions"><button class="primary-button" data-action="worlds"><span>${t("playAgain")}</span><b>↗</b></button><button class="secondary-button" data-action="home">${t("returnHome")}</button></div></main>`;
+  return `<main class="screen results-screen"><div class="results-hero"><div class="eyebrow"><span class="eyebrow-line"></span>${t("results")} · WORLD ${room.number}</div><h1>${state.lang==="ko"?"경기 종료":"MATCH COMPLETE"}</h1><p>${state.lang==="ko"?"서버가 최종 자산 순위를 정산했습니다.":"The server has settled final player assets."}</p></div><div class="results-summary"><div class="summary-card"><small>${t("finalHappiness")}</small><strong>${state.gameState?.happiness??0}</strong></div><div class="summary-card"><small>${t("yourMission")}</small><strong class="mission-result">${state.role?roleLabel(state.role):"—"}</strong></div></div><section class="leaderboard panel"><div class="leaderboard-heading"><div><div class="eyebrow">${t("leaderboard")}</div><h2>WORLD ${room.number}: ${room.name}</h2></div><span>${rows.length} ${t("players")}</span></div><div class="leaderboard-table"><div class="leader-row table-head"><span>${t("rank")}</span><span>${t("player")}</span><span>${t("role")}</span><span>${t("finalAssets")}</span></div>${rows.map((row,i)=>{const total=Number(row.cash)+Object.entries(row.holdings||{}).reduce((sum,[ticker,qty])=>sum+quote(ticker)*Number(qty),0);return `<div class="leader-row ${row.is_bot ? "bot" : row.user_id === state.userId ? "you" : ""}"><span class="rank-number">${String(i+1).padStart(2,"0")}</span><span>${safe(row.nickname)}</span><span>${row.role?roleLabel(row.role):"—"}</span><b>₵${fmt(total)}</b></div>`}).join("")}</div></section><div class="result-actions"><button class="primary-button" data-action="replay"><span>${t("playNewMatch")}</span><b>↗</b></button><button class="secondary-button" data-action="home">${t("returnHome")}</button></div></main>`;
 }
 function render() {
   const screens = { home: homeScreen, worlds: worldsScreen, lobby: lobbyScreen, role: roleScreen, game: gameScreen, results: resultsScreen };
@@ -313,14 +348,13 @@ async function initBackend() {
     const {data:servers,error}=await supabase.from("mad_world_servers").select("slug,name,capacity").eq("slug","genesis");
     if(error)throw error;
     if(servers?.[0])rooms=[{...rooms[0],name:servers[0].name,capacity:servers[0].capacity}];
-    const {data:serverStatus}=await supabase.rpc("mad_world_get_server_status",{p_server_slug:"genesis"});
-    if (serverStatus) updateRoomOccupancy(serverStatus);
-    state.backendReady=true;
+    state.backendReady = true;
+    await refreshWorldStatus();
     const savedLobby=localStorage.getItem("mad-world-lobby");
     if (savedLobby) {
       state.lobbyId = savedLobby;
       const ok = await syncGameState(false);
-      if (ok && state.gameState?.status !== "finished") {
+      if (ok) {
         const { data: role, error: roleError } = await supabase
           .from("mad_world_private_roles")
           .select("role_id")
@@ -328,17 +362,20 @@ async function initBackend() {
           .eq("user_id", state.userId)
           .maybeSingle();
         if (!roleError) state.role = role?.role_id ?? null;
-        state.screen = state.gameState?.status === "running" && state.role ? "game" : "lobby";
-        await refreshRoster();
-        subscribeLobby();
-        startLiveLoops();
+        if (state.gameState.status === "finished") {
+          state.screen = "results";
+        } else {
+          state.screen = state.gameState.status === "running" && state.role ? "game" : "lobby";
+          await refreshRoster();
+          subscribeLobby();
+        }
       } else {
         state.lobbyId = null;
         state.gameState = null;
         localStorage.removeItem("mad-world-lobby");
-        if (serverStatus) updateRoomOccupancy(serverStatus);
       }
     }
+    startLiveLoops();
     render();
   } catch(error) {
     state.backendReady=false;state.backendMessage=error?.message||"Game server unavailable";
@@ -348,11 +385,13 @@ async function initBackend() {
 
 async function syncGameState(shouldRender=true) {
   if(!supabase||!state.backendReady||!state.lobbyId)return false;
-  const {data,error}=await supabase.rpc("mad_world_get_game_state",{p_lobby_id:state.lobbyId});
+  const lobbyId = state.lobbyId;
+  const {data,error}=await supabase.rpc("mad_world_get_game_state",{p_lobby_id:lobbyId});
+  if (lobbyId !== state.lobbyId) return false;
   if(error){state.backendMessage=error.message;return false;}
   const previous=state.gameState;
   state.gameState=data;state.serverOffsetMs=new Date(data.server_now).getTime()-Date.now();
-  state.happiness=Number(data.happiness??state.happiness);state.cash=Number(data.cash??state.cash);updateRoomOccupancy(data);
+  state.happiness=Number(data.happiness??state.happiness);state.cash=Number(data.cash??state.cash);
   state.holdings=data.holdings||{};state.market=data.market||{};state.billIndex=Number(data.round_number||0);
   state.selectedVote=data.my_vote||null;state.selectedStock=state.selectedStock||"HUMN";
   const fields = [
@@ -360,42 +399,85 @@ async function syncGameState(shouldRender=true) {
     "player_count", "human_count", "bot_count", "my_vote", "cash", "holdings", "last_result",
   ];
   const changed = !previous || fields.some(key => JSON.stringify(previous[key]) !== JSON.stringify(data[key]));
-  if (data.status === "finished" && ["game", "role", "lobby"].includes(state.screen)) state.screen = "results";
+  if (data.status === "finished") {
+    unsubscribeLobby();
+    if (["game", "role", "lobby"].includes(state.screen)) state.screen = "results";
+  }
   if(shouldRender&&changed)render();
   return true;
 }
 
 function tickLiveClocks(){
+  const room = rooms[0];
+  document.querySelectorAll("[data-world-clock]").forEach(el => { el.textContent = worldStatusText(); });
+  document.querySelectorAll("[data-world-occupancy]").forEach(el => { el.textContent = fmt(room.players); });
+  document.querySelectorAll("[data-world-count]").forEach(el => {
+    el.textContent = participantBreakdown(room.humanCount ?? 0, room.botCount ?? 0);
+  });
   document.querySelectorAll('[data-live-timer="recruitment"]').forEach(el=>{const g=state.gameState;el.textContent=clockText(g?.status==="running"?timeLeft(g.ends_at):timeLeft(g?.recruitment_deadline));});
   document.querySelectorAll('[data-live-timer="game"]').forEach(el=>{el.textContent=clockText(timeLeft(state.gameState?.ends_at));});
   document.querySelectorAll('[data-live-timer="vote"]').forEach(el=>{el.textContent=state.gameState?.voting_open?clockText(timeLeft(state.gameState.vote_deadline)):"--:--";});
 }
-function startLiveLoops(){
-  clearInterval(state.liveTimer);clearInterval(state.syncTimer);
-  state.liveTimer=setInterval(tickLiveClocks,1000);
-  state.syncTimer=setInterval(async()=>{if(state.lobbyId){await syncGameState(true);if(state.screen==="lobby")await refreshRoster();}else if(supabase&&state.backendReady){const {data}=await supabase.rpc("mad_world_get_server_status",{p_server_slug:"genesis"});if(data){updateRoomOccupancy(data);if(state.screen==="worlds")render();}}},2500);
+function startLiveLoops() {
+  clearInterval(state.liveTimer);
+  clearInterval(state.syncTimer);
+  state.liveTimer = setInterval(tickLiveClocks, 1000);
+  state.syncTimer = setInterval(async () => {
+    if (state.lobbyId && state.gameState?.status !== "finished") {
+      await syncGameState(true);
+      if (state.screen === "lobby") await refreshRoster();
+    }
+    if (state.screen === "home" || state.screen === "worlds") await refreshWorldStatus();
+  }, 2500);
 }
-function subscribeLobby(){
-  if(!supabase||!state.lobbyId)return;
-  if(state.lobbyChannel)void supabase.removeChannel(state.lobbyChannel);
-  state.lobbyChannel=supabase.channel(`mad-world-${state.lobbyId}`).on("postgres_changes",{event:"*",schema:"public",table:"mad_world_lobbies",filter:`id=eq.${state.lobbyId}`},()=>{void syncGameState(true);}).subscribe();
+
+function unsubscribeLobby() {
+  if (!state.lobbyChannel) return;
+  void supabase.removeChannel(state.lobbyChannel);
+  state.lobbyChannel = null;
+}
+
+function subscribeLobby() {
+  if (!supabase || !state.lobbyId || state.gameState?.status === "finished") return;
+  unsubscribeLobby();
+  state.lobbyChannel = supabase.channel(`mad-world-${state.lobbyId}`)
+    .on("postgres_changes", { event: "*", schema: "public", table: "mad_world_lobbies", filter: `id=eq.${state.lobbyId}` },
+      () => { void syncGameState(true); })
+    .subscribe();
+}
+
+function dismissFinishedMatch() {
+  if (state.gameState?.status !== "finished") return;
+  unsubscribeLobby();
+  state.lobbyId = null;
+  state.gameState = null;
+  state.playerRoster = [];
+  state.role = null;
+  localStorage.removeItem("mad-world-lobby");
 }
 
 async function joinRoom(serverSlug) {
   if(!state.backendReady){flash(state.lang==="ko"?"게임 서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.":"Game server unavailable. Please try again.");return;}
-  state.nickname=document.getElementById("nickname")?.value.trim()||state.nickname||"Player_01";
-  const {data,error}=await supabase.rpc("mad_world_join",{p_server_slug:serverSlug,p_nickname:state.nickname});
-  if(error){flash(error.message);return;}
-  const joined=Array.isArray(data)?data[0]:data;state.lobbyId=joined.lobby_id;state.roomId="genesis";state.role=null;state.happiness=50;state.cash=1000000;state.holdings={};state.market={};state.billIndex=0;state.selectedVote=null;
+  if (state.joining) return;
+  state.joining = true;
+  state.nickname = document.getElementById("nickname")?.value.trim() || state.nickname || "Player_01";
+  const { data, error } = await supabase.rpc("mad_world_join", { p_server_slug: serverSlug, p_nickname: state.nickname });
+  state.joining = false;
+  if (error) { flash(error.message); return; }
+  const joined = Array.isArray(data) ? data[0] : data;
+  if (!joined?.lobby_id) { flash(state.lang === "ko" ? "경기 정보를 불러오지 못했습니다." : "Could not load the match."); return; }
+  unsubscribeLobby();
+  state.lobbyId=joined.lobby_id;state.roomId="genesis";state.role=null;state.happiness=50;state.cash=1000000;state.holdings={};state.market={};state.billIndex=0;state.selectedVote=null;
   localStorage.setItem("mad-world-lobby",state.lobbyId);localStorage.setItem("mad-world-nickname",state.nickname);
   state.gameState = null; state.playerRoster = [];
-  state.screen="lobby";await syncGameState(false);await refreshRoster();subscribeLobby();startLiveLoops();render();
+  state.screen="lobby";await syncGameState(false);await refreshRoster();subscribeLobby();render();
 }
 
 async function refreshRoster(){
   if(!supabase||!state.lobbyId)return;
-  const {data,error}=await supabase.rpc("mad_world_get_roster",{p_lobby_id:state.lobbyId});
-  if (!error && JSON.stringify(data ?? []) !== JSON.stringify(state.playerRoster)) {
+  const lobbyId = state.lobbyId;
+  const {data,error}=await supabase.rpc("mad_world_get_roster",{p_lobby_id:lobbyId});
+  if (state.lobbyId === lobbyId && !error && JSON.stringify(data ?? []) !== JSON.stringify(state.playerRoster)) {
     state.playerRoster = data ?? [];
     if (state.screen === "lobby") render();
   }
@@ -456,8 +538,23 @@ function bindActions(root) {
     const el = event.currentTarget;
     const action = el.dataset.action;
     if (action === "language") { state.lang = el.dataset.lang; localStorage.setItem("mad-world-lang", state.lang); render(); return; }
-    if (action === "home") { state.screen = "home"; render(); return; }
-    if (action === "worlds") { const input = document.getElementById("nickname"); if (input) state.nickname = input.value.trim(); state.screen = "worlds"; render(); return; }
+    if (action === "home") {
+      event.preventDefault();
+      dismissFinishedMatch();
+      state.screen = "home";
+      render();
+      void refreshWorldStatus();
+      return;
+    }
+    if (action === "worlds" || action === "replay") {
+      const input = document.getElementById("nickname");
+      if (input) state.nickname = input.value.trim();
+      dismissFinishedMatch();
+      state.screen = "worlds";
+      render();
+      void refreshWorldStatus();
+      return;
+    }
     if (action === "join-room") { void joinRoom(el.dataset.room); return; }
     if (action === "lobby") { state.screen = "lobby"; render(); return; }
     if (action === "role-screen") { state.screen = "role"; render(); return; }
