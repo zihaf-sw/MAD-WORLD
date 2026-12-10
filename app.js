@@ -178,9 +178,10 @@ const copy = {
   viewCode: ["기획 문서 보기", "VIEW GAME SPEC"],
 };
 
+const savedNickname = localStorage.getItem("mad-world-nickname");
 const state = {
   screen: "home", lang: localStorage.getItem("mad-world-lang") === "en" ? "en" : "ko",
-  nickname: localStorage.getItem("mad-world-nickname") || "", roomId: "genesis", role: null, happiness: 50, cash: 1000000,
+  nickname: savedNickname === "Player_01" ? "" : savedNickname ?? "", roomId: "genesis", role: null, happiness: 50, cash: 1000000,
   holdings: {}, tradeQuantity: "1", tradePending: false, selectedStock: "HUMN", billIndex: 0, selectedVote: null,
   lobbyId: null, worldStatus: null, worldStatusPending: false, joining: false, backendReady: false, backendMessage: "",
   userId: null, playerRoster: [], lobbyChannel: null,
@@ -288,13 +289,24 @@ function worldsScreen() {
   const room = rooms[0];
   return `<main class="screen sub-screen"><div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span>${t("chooseWorld")}</div><h1>${t("selectWorldTitle")}</h1><p>${t("selectWorldSub")}</p></div><div class="world-grid"><article class="world-tile tone-lime selected"><button class="world-tile-button" data-action="join-room" data-room="${room.id}" aria-label="${room.name} ${t("join")}"><span class="tile-top"><span>WORLD 01</span><span class="tile-signal"><i class="pulse-dot"></i> <span data-world-clock>${worldStatusText()}</span></span></span><span class="tile-name">${room.name}</span><span class="tile-note">${room.note}</span><span class="tile-bottom"><span><small>${t("occupancy")}</small><b><span data-world-occupancy>${room.players}</span><i> / ${room.capacity ?? 50}</i></b><small data-world-count>${participantBreakdown(room.humanCount ?? 0, room.botCount ?? 0)}</small></span><span class="tile-arrow">↗</span></span></button></article></div><button class="text-button" data-action="home">← ${t("back")}</button></main>`;
 }
+function seatLabel(number) {
+  return number == null ? "" : String(number).padStart(2, "0");
+}
+
+function resultPlayerName(row) {
+  const number = seatLabel(row.player_number);
+  return number && row.nickname !== "Player_" + number
+    ? "#" + number + " · " + row.nickname
+    : row.nickname;
+}
+
 function lobbyScreen() {
   const room=currentRoom(); const game=state.gameState; const roster=state.playerRoster;
   const botCount = game?.bot_count ?? roster.filter(player => player.user_id === null).length;
   const humanCount = game?.human_count ?? (roster.length - botCount);
   const timer=game?.status==="running"?clockText(timeLeft(game.ends_at)):clockText(timeLeft(game?.recruitment_deadline));
   const started=game?.status==="running";
-  return `<main class="screen sub-screen"><div class="lobby-header"><div><div class="eyebrow"><span class="eyebrow-line"></span>${t("lobbyTitle")}</div><h1>WORLD ${room.number}: <em>${room.name}</em></h1><p>${t("lobbySub")}</p></div><div class="lobby-count"><strong>${game?.player_count??roster.length}<span>/${room.capacity ?? 50}</span></strong><small>${participantBreakdown(humanCount, botCount)}</small></div></div><div class="lobby-panel"><div class="panel-heading"><span>${t("playersJoined")}</span><span class="mono">${started?"WORLD LIVE":(state.lang==="ko"?`모집 중 · 시작까지 ${timer}`:`RECRUITING · STARTS IN ${timer}`)}</span></div><div class="player-grid">${roster.map((player,i)=>`<div class="player-pill ${player.user_id === null ? "bot" : player.user_id === state.userId ? "you" : ""}"><span class="avatar avatar-${i%5}">${safe(player.nickname.slice(0,3))}</span><span>${safe(player.nickname)}</span>${player.user_id && player.user_id===state.userId?`<i>${t("currentPlayer")}</i>`:""}</div>`).join("")||`<p>${state.lang==="ko"?"참가자를 불러오는 중…":"Loading players…"}</p>`}</div></div><div class="lobby-bottom"><div class="recruitment-clock"><span class="clock-ring" data-live-timer="recruitment">${timer}</span><span><small>${started?t("gameLabel"):t("waitingTimer")}</small><b>${started?(state.lang==="ko"?"진행 중":"IN PROGRESS"):t("botRecruitment")}</b></span></div><button class="primary-button" data-action="role-screen"><span>${t("assignRole")}</span><b>↗</b></button></div><button class="text-button" data-action="worlds">← ${t("back")}</button></main>`;
+  return `<main class="screen sub-screen"><div class="lobby-header"><div><div class="eyebrow"><span class="eyebrow-line"></span>${t("lobbyTitle")}</div><h1>WORLD ${room.number}: <em>${room.name}</em></h1><p>${t("lobbySub")}</p></div><div class="lobby-count"><strong>${game?.player_count??roster.length}<span>/${room.capacity ?? 50}</span></strong><small>${participantBreakdown(humanCount, botCount)}</small></div></div><div class="lobby-panel"><div class="panel-heading"><span>${t("playersJoined")}</span><span class="mono">${started?"WORLD LIVE":(state.lang==="ko"?`모집 중 · 시작까지 ${timer}`:`RECRUITING · STARTS IN ${timer}`)}</span></div><div class="player-grid">${roster.map((player,i)=>`<div class="player-pill ${player.user_id === null ? "bot" : player.user_id === state.userId ? "you" : ""}"><span class="avatar avatar-${i%5}">${player.player_number == null ? safe(player.nickname.slice(0,3)) : "#" + seatLabel(player.player_number)}</span><span>${safe(player.nickname)}</span>${player.user_id && player.user_id===state.userId?`<i>${t("currentPlayer")}</i>`:""}</div>`).join("")||`<p>${state.lang==="ko"?"참가자를 불러오는 중…":"Loading players…"}</p>`}</div></div><div class="lobby-bottom"><div class="recruitment-clock"><span class="clock-ring" data-live-timer="recruitment">${timer}</span><span><small>${started?t("gameLabel"):t("waitingTimer")}</small><b>${started?(state.lang==="ko"?"진행 중":"IN PROGRESS"):t("botRecruitment")}</b></span></div><button class="primary-button" data-action="role-screen"><span>${t("assignRole")}</span><b>↗</b></button></div><button class="text-button" data-action="worlds">← ${t("back")}</button></main>`;
 }
 function roleScreen() {
   return `<main class="screen role-screen"><div class="role-copy"><div class="eyebrow"><span class="eyebrow-line"></span>${t("roleTitle")}</div><h1>${state.role ? t("cardReveal") : (state.lang === "ko" ? "당신의 목적은<br /><em>아직 비밀입니다.</em>" : "Your objective<br /><em>is still secret.</em>")}</h1><p>${t("roleSub")}</p><div class="role-lock-note"><span class="lock-icon">⌑</span><span>${state.lang === "ko" ? "직업과 승리 조건은 본인에게만 표시됩니다." : "Your role and victory condition are private."}</span></div><button class="primary-button" data-action="${state.role ? "enter-game" : "draw-role"}"><span>${state.role ? t("enterGame") : t("drawRole")}</span><b>↗</b></button><button class="text-button" data-action="lobby">← ${t("back")}</button></div><div class="role-card-stage"><div class="card-aura"></div><div class="role-card ${state.role ? "revealed" : ""}">${roleImage()}</div><div class="card-caption">${state.role ? t("cardReveal") : (state.lang === "ko" ? "카드 뒷면" : "CARD FACE DOWN")}</div></div></main>`;
@@ -311,7 +323,7 @@ function gameScreen() {
 }
 function resultsScreen() {
   const room=currentRoom(); const rows=state.gameState?.results||[];
-  return `<main class="screen results-screen"><div class="results-hero"><div class="eyebrow"><span class="eyebrow-line"></span>${t("results")} · WORLD ${room.number}</div><h1>${state.lang==="ko"?"경기 종료":"MATCH COMPLETE"}</h1><p>${state.lang==="ko"?"서버가 최종 자산 순위를 정산했습니다.":"The server has settled final player assets."}</p></div><div class="results-summary"><div class="summary-card"><small>${t("finalHappiness")}</small><strong>${state.gameState?.happiness??0}</strong></div><div class="summary-card"><small>${t("yourMission")}</small><strong class="mission-result">${state.role?roleLabel(state.role):"—"}</strong></div></div><section class="leaderboard panel"><div class="leaderboard-heading"><div><div class="eyebrow">${t("leaderboard")}</div><h2>WORLD ${room.number}: ${room.name}</h2></div><span>${rows.length} ${t("players")}</span></div><div class="leaderboard-table"><div class="leader-row table-head"><span>${t("rank")}</span><span>${t("player")}</span><span>${t("role")}</span><span>${t("finalAssets")}</span></div>${rows.map((row,i)=>{const total=Number(row.cash)+Object.entries(row.holdings||{}).reduce((sum,[ticker,qty])=>sum+quote(ticker)*Number(qty),0);return `<div class="leader-row ${row.is_bot ? "bot" : row.user_id === state.userId ? "you" : ""}"><span class="rank-number">${String(i+1).padStart(2,"0")}</span><span>${safe(row.nickname)}</span><span>${row.role?roleLabel(row.role):"—"}</span><b>₵${fmt(total)}</b></div>`}).join("")}</div></section><div class="result-actions"><button class="primary-button" data-action="replay"><span>${t("playNewMatch")}</span><b>↗</b></button><button class="secondary-button" data-action="home">${t("returnHome")}</button></div></main>`;
+  return `<main class="screen results-screen"><div class="results-hero"><div class="eyebrow"><span class="eyebrow-line"></span>${t("results")} · WORLD ${room.number}</div><h1>${state.lang==="ko"?"경기 종료":"MATCH COMPLETE"}</h1><p>${state.lang==="ko"?"서버가 최종 자산 순위를 정산했습니다.":"The server has settled final player assets."}</p></div><div class="results-summary"><div class="summary-card"><small>${t("finalHappiness")}</small><strong>${state.gameState?.happiness??0}</strong></div><div class="summary-card"><small>${t("yourMission")}</small><strong class="mission-result">${state.role?roleLabel(state.role):"—"}</strong></div></div><section class="leaderboard panel"><div class="leaderboard-heading"><div><div class="eyebrow">${t("leaderboard")}</div><h2>WORLD ${room.number}: ${room.name}</h2></div><span>${rows.length} ${t("players")}</span></div><div class="leaderboard-table"><div class="leader-row table-head"><span>${t("rank")}</span><span>${t("player")}</span><span>${t("role")}</span><span>${t("finalAssets")}</span></div>${rows.map((row,i)=>{const total=Number(row.cash)+Object.entries(row.holdings||{}).reduce((sum,[ticker,qty])=>sum+quote(ticker)*Number(qty),0);return `<div class="leader-row ${row.is_bot ? "bot" : row.user_id === state.userId ? "you" : ""}"><span class="rank-number">${String(i+1).padStart(2,"0")}</span><span>${safe(resultPlayerName(row))}</span><span>${row.role?roleLabel(row.role):"—"}</span><b>₵${fmt(total)}</b></div>`}).join("")}</div></section><div class="result-actions"><button class="primary-button" data-action="replay"><span>${t("playNewMatch")}</span><b>↗</b></button><button class="secondary-button" data-action="home">${t("returnHome")}</button></div></main>`;
 }
 function render() {
   const screens = { home: homeScreen, worlds: worldsScreen, lobby: lobbyScreen, role: roleScreen, game: gameScreen, results: resultsScreen };
@@ -460,7 +472,8 @@ async function joinRoom(serverSlug) {
   if(!state.backendReady){flash(state.lang==="ko"?"게임 서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.":"Game server unavailable. Please try again.");return;}
   if (state.joining) return;
   state.joining = true;
-  state.nickname = document.getElementById("nickname")?.value.trim() || state.nickname || "Player_01";
+  const nicknameInput = document.getElementById("nickname");
+  if (nicknameInput) state.nickname = nicknameInput.value.trim();
   const { data, error } = await supabase.rpc("mad_world_join", { p_server_slug: serverSlug, p_nickname: state.nickname });
   state.joining = false;
   if (error) { flash(error.message); return; }
