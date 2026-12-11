@@ -774,6 +774,7 @@ function gameScreen() {
       <span data-game-participants></span>
       <span class="mono" data-live-timer="game"></span>
     </div>
+    <div class="breaking-news"><span>${t("news")}</span><b data-game-news></b></div>
     <div class="game-layout">
       ${tradePanel()}
       ${ballotPanel()}
@@ -784,7 +785,6 @@ function gameScreen() {
         <div><small>${t("role")}</small><b data-game-role></b></div>
       </aside>
     </div>
-    <div class="breaking-news"><span>${t("news")}</span><b data-game-news></b></div>
   </main>`;
 }
 function updateGameView(root) {
