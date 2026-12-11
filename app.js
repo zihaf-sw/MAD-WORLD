@@ -123,6 +123,9 @@ const copy = {
   drawRole: ["비밀 직업 뽑기", "DRAW SECRET ROLE"],
   cardReveal: ["당신의 직업이 공개되었습니다", "YOUR ROLE HAS BEEN REVEALED"],
   enterGame: ["세계에 입장", "ENTER THE WORLD"],
+  waitingForMatch: ["모집 중", "WAITING FOR MATCH"],
+  checkingMatchStart: ["경기 시작 확인 중", "Confirming match start"],
+  checkingMatchResult: ["경기 결과 확인 중", "Checking match results"],
   yourMission: ["개인 승리 조건", "YOUR PRIVATE OBJECTIVE"],
   gameLabel: ["실시간 세계 시뮬레이션", "LIVE WORLD SIMULATION"],
   happiness: ["세계 행복도", "WORLD HAPPINESS"],
@@ -372,7 +375,55 @@ function updateLobbyView(root) {
   }).join("") || (state.lang === "ko" ? "<p>참가자를 불러오는 중…</p>" : "<p>Loading players…</p>");
 }
 function roleScreen() {
-  return `<main class="screen role-screen"><div class="role-copy"><div class="eyebrow"><span class="eyebrow-line"></span>${t("roleTitle")}</div><h1>${state.role ? t("cardReveal") : (state.lang === "ko" ? "당신의 목적은<br /><em>아직 비밀입니다.</em>" : "Your objective<br /><em>is still secret.</em>")}</h1><p>${t("roleSub")}</p><div class="role-lock-note"><span class="lock-icon">⌑</span><span>${state.lang === "ko" ? "직업과 승리 조건은 본인에게만 표시됩니다." : "Your role and victory condition are private."}</span></div><button class="primary-button" data-action="${state.role ? "enter-game" : "draw-role"}"><span>${state.role ? t("enterGame") : t("drawRole")}</span><b>↗</b></button><button class="text-button" data-action="lobby">← ${t("back")}</button></div><div class="role-card-stage"><div class="card-aura"></div><div class="role-card ${state.role ? "revealed" : ""}">${roleImage()}</div><div class="card-caption">${state.role ? t("cardReveal") : (state.lang === "ko" ? "카드 뒷면" : "CARD FACE DOWN")}</div></div></main>`;
+  const title = state.role ? t("cardReveal") : state.lang === "ko"
+    ? "당신의 목적은<br /><em>아직 비밀입니다.</em>" : "Your objective<br /><em>is still secret.</em>";
+  return `<main class="screen role-screen">
+    <div class="role-copy">
+      <div class="eyebrow"><span class="eyebrow-line"></span>${t("roleTitle")}</div>
+      <h1>${title}</h1>
+      <p>${t("roleSub")}</p>
+      <div class="role-lock-note">
+        <span class="lock-icon">⌑</span>
+        <span>${state.lang === "ko" ? "직업과 승리 조건은 본인에게만 표시됩니다." : "Your role and victory condition are private."}</span>
+      </div>
+      <div class="role-countdown">
+        <span id="role-timer-status" role="status"></span>
+        <strong role="timer" aria-labelledby="role-timer-status" data-live-timer="role"></strong>
+      </div>
+      <button class="primary-button" data-action="${state.role ? "enter-game" : "draw-role"}"
+        ${state.role ? 'aria-describedby="role-timer-status" disabled' : ""}>
+        <span data-role-button-text>${state.role ? t("waitingForMatch") : t("drawRole")}</span><b>↗</b>
+      </button>
+      <button class="text-button" data-action="lobby">← ${t("back")}</button>
+    </div>
+    <div class="role-card-stage">
+      <div class="card-aura"></div>
+      <div class="role-card ${state.role ? "revealed" : ""}">${roleImage()}</div>
+      <div class="card-caption">${state.role ? t("cardReveal") : (state.lang === "ko" ? "카드 뒷면" : "CARD FACE DOWN")}</div>
+    </div>
+  </main>`;
+}
+
+function canEnterMatch(game) {
+  return game?.status === "running" && timeLeft(game.ends_at) > 0;
+}
+
+function updateRoleClock(game) {
+  const running = game?.status === "running";
+  const remaining = timeLeft(running ? game.ends_at : game?.recruitment_deadline);
+  let label = t("worldChecking");
+  if (game?.status === "waiting") label = t(remaining === 0 ? "checkingMatchStart" : "recruitmentStartsIn");
+  if (running) label = t(remaining === 0 ? "checkingMatchResult" : "worldRunning");
+
+  setText(document.getElementById("role-timer-status"), label);
+  setText(document.querySelector('[data-live-timer="role"]'), clockText(remaining));
+  const entry = document.querySelector('.role-screen [data-action="enter-game"]');
+  if (!entry) return;
+  const available = canEnterMatch(game);
+  if (entry.disabled === available) entry.disabled = !available;
+  setText(entry.querySelector("[data-role-button-text]"),
+    available ? t("enterGame") : running ? t("checkingMatchResult")
+      : t(remaining === 0 ? "checkingMatchStart" : "waitingForMatch"));
 }
 
 function currentBallot() {
@@ -721,6 +772,7 @@ function tickLiveClocks() {
     setText(document.querySelector('[data-live-timer="recruitment"]'), countdown);
     setText(document.querySelector("[data-lobby-status]"), running ? t("matchInProgress") : `${t("recruitmentStartsIn")} ${countdown}`);
   }
+  if (state.screen === "role") updateRoleClock(game);
   if (state.screen === "game") {
     const ballot = currentBallot();
     if (state.ballotKey !== ballotKey(ballot)) updateBallotPanel(document, ballot);
@@ -924,7 +976,15 @@ function bindActions(root) {
     if (action === "lobby") { state.screen = "lobby"; render(); return; }
     if (action === "role-screen") { state.screen = "role"; render(); return; }
     if (action === "draw-role") { void drawRole(); return; }
-    if (action === "enter-game") { if(state.gameState?.status!=="running"){flash(state.lang==="ko"?"모집 타이머가 끝날 때까지 기다려 주세요.":"Wait for the recruitment timer to finish.");return;} state.screen="game"; render(); return; }
+    if (action === "enter-game") {
+      if (!canEnterMatch(state.gameState)) {
+        updateRoleClock(state.gameState);
+        return;
+      }
+      state.screen = "game";
+      render();
+      return;
+    }
     if (action === "vote") { void submitVote(el.dataset.vote, Number(el.dataset.round)); return; }
     if (action === "trade") { void trade(el.dataset.side); return; }
     if (action === "select-stock") { state.selectedStock = el.dataset.stock; render(); return; }
