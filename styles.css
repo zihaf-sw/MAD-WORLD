@@ -313,3 +313,37 @@
   cursor: default;
   transform: none;
 }
+
+.quantity-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.quantity-presets button {
+  min-width: 44px;
+  min-height: 36px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #182436;
+  color: #dce5ee;
+  cursor: pointer;
+}
+
+.quantity-presets button[aria-pressed="true"] {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+.trade-price-change {
+  display: block;
+  margin-top: 4px;
+  color: #b1bdce;
+  font-size: 11px;
+}
+
+.trade-price-change[hidden] { display: none; }
+.trade-price-change[data-direction="up"] { color: var(--lime); }
+.trade-price-change[data-direction="down"] { color: #ff9acd; }

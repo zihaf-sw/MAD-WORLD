@@ -150,6 +150,12 @@ const copy = {
   assets: ["보유 자산", "YOUR ASSETS"],
   portfolio: ["총 자산", "TOTAL ASSETS"],
   initialInvestment: ["초기 투자", "Initial investment"],
+  openingBellHelp: [
+    "첫 법안이 나오기 전에 종목을 골라 주식을 거래할 수 있어요.",
+    "Choose a stock and place your first trade before the first bill opens.",
+  ],
+  quickQuantity: ["빠른 주문 수량", "Quick order quantity"],
+  lastBillChange: ["직전 법안 대비", "Since last bill"],
   finalSettlement: ["마지막 투표 종료", "Voting is complete"],
   finalCountdown: ["결과 발표까지", "Results in"],
   finalSettlementHelp: [
@@ -259,6 +265,10 @@ function updateTradeControls(root) {
   const order = orderDetails();
   setText(root.querySelector("[data-order-total]"), order.valid ? `₵${fmt(order.total)}` : "—");
   setText(root.querySelector("[data-trade-hint]"), `${t("availableToBuy")} ${fmt(order.maximumBuy)}`);
+  root.querySelectorAll("[data-quantity]").forEach(button => {
+    const pressed = String(order.valid && order.quantity === Number(button.dataset.quantity));
+    if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
+  });
   const buy = root.querySelector('[data-side="buy"]');
   const sell = root.querySelector('[data-side="sell"]');
   if (buy.disabled === order.buy) buy.disabled = !order.buy;
@@ -480,8 +490,9 @@ function updateBallotPanel(root, ballot) {
     counting: t("ballotSettling"), final: t("finalCountdown") };
   setText(root.querySelector("[data-ballot-clock-label]"), clockLabel[ballot.phase] ?? "");
   const detail = root.querySelector("[data-ballot-detail]");
-  detail.hidden = ballot.phase !== "final";
-  setText(detail, detail.hidden ? "" : t("finalSettlementHelp"));
+  const detailKey = { investment: "openingBellHelp", final: "finalSettlementHelp" }[ballot.phase];
+  detail.hidden = !detailKey;
+  setText(detail, detailKey ? t(detailKey) : "");
 
   root.querySelector(".vote-options").hidden = !bill;
   root.querySelector(".bill-footer").hidden = !bill;
@@ -513,8 +524,14 @@ function tradePanel() {
         <input id="trade-quantity" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${safe(state.tradeQuantity)}" />
       </label>
     </div>
+    <div class="quantity-presets" role="group" aria-label="${t("quickQuantity")}">
+      ${[1, 5, 10].map(quantity => `<button type="button" data-action="trade-quantity"
+        data-quantity="${quantity}" aria-pressed="false">${quantity}</button>`).join("")}
+    </div>
     <dl class="order-prices">
-      <div><dt>${t("perShare")}</dt><dd data-trade-price></dd></div>
+      <div><dt>${t("perShare")}</dt><dd data-trade-price></dd>
+        <span class="trade-price-change" data-trade-change hidden></span>
+      </div>
       <div><dt>${t("orderTotal")}</dt><dd data-order-total></dd></div>
     </dl>
     <div class="order-holdings">
@@ -594,7 +611,20 @@ function updateGameView(root) {
   const stockInput = root.querySelector("#trade-stock");
   if (stockInput.value !== ticker) stockInput.value = ticker;
   setText(root.querySelector("[data-trade-cash]"), `₵${fmt(state.cash)}`);
-  setText(root.querySelector("[data-trade-price]"), `₵${fmt(quote(ticker))}`);
+  const price = quote(ticker);
+  setText(root.querySelector("[data-trade-price]"), `₵${fmt(price)}`);
+  const change = root.querySelector("[data-trade-change]");
+  const previousPrice = Number(last?.market_before?.[ticker] ?? 0);
+  change.hidden = previousPrice <= 0;
+  if (previousPrice > 0) {
+    const percentage = price / previousPrice - 1;
+    const direction = percentage > 0 ? "up" : percentage < 0 ? "down" : "flat";
+    if (change.dataset.direction !== direction) change.dataset.direction = direction;
+    const percent = new Intl.NumberFormat(state.lang === "ko" ? "ko-KR" : "en-US", {
+      style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero",
+    }).format(percentage);
+    setText(change, `${t("lastBillChange")} ${percent}`);
+  }
   setText(root.querySelector("[data-trade-owned]"), `${t("owned")} ${fmt(ownedShares(ticker))}`);
   root.querySelectorAll("[data-stock]").forEach(button => {
     const stock = button.dataset.stock;
@@ -986,6 +1016,12 @@ function bindActions(root) {
       return;
     }
     if (action === "vote") { void submitVote(el.dataset.vote, Number(el.dataset.round)); return; }
+    if (action === "trade-quantity") {
+      state.tradeQuantity = el.dataset.quantity;
+      root.querySelector("#trade-quantity").value = state.tradeQuantity;
+      updateTradeControls(root);
+      return;
+    }
     if (action === "trade") { void trade(el.dataset.side); return; }
     if (action === "select-stock") { state.selectedStock = el.dataset.stock; render(); return; }
     if (action === "results") { if(state.gameState?.status==="finished"){state.screen="results";render();} return; }
