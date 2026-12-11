@@ -171,7 +171,7 @@
 }
 
 .game-layout > .happiness-panel { grid-area: happiness; }
-.game-layout > .bill-panel { grid-area: ballot; }
+.game-layout > .ballot-column { grid-area: ballot; min-width: 0; }
 .game-layout > .market-panel { grid-area: market; }
 .game-layout > .trade-panel { grid-area: order; }
 .game-layout > .portfolio-panel { grid-area: portfolio; }

@@ -774,10 +774,12 @@ function gameScreen() {
       <span data-game-participants></span>
       <span class="mono" data-live-timer="game"></span>
     </div>
-    <div class="breaking-news"><span>${t("news")}</span><b data-game-news></b></div>
     <div class="game-layout">
       ${tradePanel()}
-      ${ballotPanel()}
+      <section class="ballot-column">
+        <div class="breaking-news"><span>${t("news")}</span><b data-game-news></b></div>
+        ${ballotPanel()}
+      </section>
       ${happinessPanel()}
       ${marketPanel()}
       <aside class="portfolio-panel panel">
