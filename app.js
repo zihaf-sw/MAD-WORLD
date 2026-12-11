@@ -1,4 +1,4 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+const supabaseModule = "https://esm.sh/@supabase/supabase-js@2.120.0";
 
 const roles = [
   "alien",
@@ -146,6 +146,13 @@ const copy = {
   ticker: ["관심 종목", "WATCHLIST"],
   assets: ["보유 자산", "YOUR ASSETS"],
   portfolio: ["총 자산", "TOTAL ASSETS"],
+  initialInvestment: ["초기 투자", "Initial investment"],
+  finalSettlement: ["최종 정산", "Final settlement"],
+  ballotSettling: ["투표 집계 중", "Counting votes"],
+  ballotSubmitting: ["투표 제출 중…", "Submitting vote…"],
+  ballotClosed: ["이 법안의 투표가 마감됐어요.", "Voting for this bill has closed."],
+  ballotAlreadySaved: ["이미 이 법안에 투표했어요.", "You already voted on this bill."],
+  retryConnection: ["서버 다시 연결", "Reconnect to the server"],
   cash: ["현금", "CASH"],
   trade: ["주식 거래", "TRADE STOCK"],
   buy: ["매수", "BUY"],
@@ -182,10 +189,10 @@ const savedNickname = localStorage.getItem("mad-world-nickname");
 const state = {
   screen: "home", lang: localStorage.getItem("mad-world-lang") === "en" ? "en" : "ko",
   nickname: savedNickname === "Player_01" ? "" : savedNickname ?? "", roomId: "genesis", role: null, happiness: 50, cash: 1000000,
-  holdings: {}, tradeQuantity: "1", tradePending: false, selectedStock: "HUMN", billIndex: 0, selectedVote: null,
-  lobbyId: null, worldStatus: null, worldStatusPending: false, joining: false, backendReady: false, backendMessage: "",
+  holdings: {}, tradeQuantity: "1", tradePending: false, selectedStock: "HUMN", selectedVote: null, votedRound: null, pendingVote: null, ballotKey: "",
+  lobbyId: null, worldStatus: null, worldStatusPending: false, joining: false, connecting: false, backendReady: false, backendMessage: "",
   userId: null, playerRoster: [], lobbyChannel: null,
-  gameState: null, market: {}, liveTimer: null, syncTimer: null, serverOffsetMs: 0,
+  gameState: null, gameSyncError: null, market: {}, liveTimer: null, syncTimer: null, serverOffsetMs: 0,
   toast: "", toastTimer: null,
 };
 let supabase = null;
@@ -219,7 +226,7 @@ function orderDetails() {
   const valid = Number.isInteger(quantity) && quantity >= 1 && quantity <= 10000;
   const maximumBuy = price > 0 ? Math.min(10000, Math.floor(state.cash / price)) : 0;
   const maximumSell = ownedShares(ticker);
-  const active = valid && price > 0 && state.gameState?.status === "running" && !state.tradePending;
+  const active = valid && price > 0 && state.gameState?.status === "running" && timeLeft(state.gameState.ends_at) > 0 && !state.tradePending;
   return {
     ticker, quantity, valid, maximumBuy, maximumSell,
     total: price * quantity,
@@ -243,7 +250,7 @@ function topbar() {
 }
 
 function homeScreen() {
-  return `<main class="screen home-screen"><section class="home-copy"><div class="eyebrow"><span class="eyebrow-line"></span>${t("heroEyebrow")}</div><div class="title-lockup"><h1>MAD<br /><em>WORLD</em></h1><span class="title-index">001<br />—<br />∞</span></div><p class="home-tagline">${t("tagline")}</p><p class="home-description">${t("heroDescription")}</p><label class="nickname-label">${t("nickname")}<input id="nickname" maxlength="20" value="${safe(state.nickname)}" placeholder="${t("nicknamePlaceholder")}" autocomplete="nickname" /></label><button class="primary-button" data-action="worlds"><span>${t("chooseWorld")}</span><b>↗</b></button><div class="home-foot"><span><i class="pulse-dot"></i> <span data-world-clock>${worldStatusText()}</span></span><span data-world-count>${participantBreakdown(rooms[0].humanCount ?? 0, rooms[0].botCount ?? 0)}</span></div></section><section class="home-visual"><div class="orbit orbit-a"></div><div class="orbit orbit-b"></div><div class="home-card-glow"></div><div class="hero-card-stack">${cardImage("card-back", "", "hero-card-back")}${cardImage("alien", roleLabel("alien"), "hero-card-front")}</div><div class="floating-chip chip-one">WORLD 01 <b>GENESIS</b></div><div class="floating-chip chip-two"><span>HAPPINESS INDEX</span><b>50 <i>↗</i></b></div><div class="visual-stamp">${t("demo")}<br />NO TRUST<br />NO MERCY</div></section></main>`;
+  return `<main class="screen home-screen"><section class="home-copy"><div class="eyebrow"><span class="eyebrow-line"></span>${t("heroEyebrow")}</div><div class="title-lockup"><h1>MAD<br /><em>WORLD</em></h1><span class="title-index">001<br />—<br />∞</span></div><p class="home-tagline">${t("tagline")}</p><p class="home-description">${t("heroDescription")}</p><label class="nickname-label">${t("nickname")}<input id="nickname" maxlength="20" value="${safe(state.nickname)}" placeholder="${t("nicknamePlaceholder")}" autocomplete="nickname" /></label><button class="primary-button" data-action="worlds"><span>${t("chooseWorld")}</span><b>↗</b></button><div class="home-foot"><span><i class="pulse-dot"></i> <span data-world-clock>${worldStatusText()}</span></span><span data-world-count>${participantBreakdown(rooms[0].humanCount ?? 0, rooms[0].botCount ?? 0)}</span></div></section><section class="home-visual"><div class="orbit orbit-a"></div><div class="orbit orbit-b"></div><div class="home-card-glow"></div><div class="hero-card-stack">${cardImage("card-back", "", "hero-card-back")}${cardImage("general_investor", roleLabel("general_investor"), "hero-card-front")}</div><div class="floating-chip chip-one">WORLD 01 <b>GENESIS</b></div><div class="floating-chip chip-two"><span>HAPPINESS INDEX</span><b>50 <i>↗</i></b></div><div class="visual-stamp">${t("demo")}<br />NO TRUST<br />NO MERCY</div></section></main>`;
 }
 
 function participantBreakdown(humanCount, botCount) {
@@ -312,28 +319,90 @@ function roleScreen() {
   return `<main class="screen role-screen"><div class="role-copy"><div class="eyebrow"><span class="eyebrow-line"></span>${t("roleTitle")}</div><h1>${state.role ? t("cardReveal") : (state.lang === "ko" ? "당신의 목적은<br /><em>아직 비밀입니다.</em>" : "Your objective<br /><em>is still secret.</em>")}</h1><p>${t("roleSub")}</p><div class="role-lock-note"><span class="lock-icon">⌑</span><span>${state.lang === "ko" ? "직업과 승리 조건은 본인에게만 표시됩니다." : "Your role and victory condition are private."}</span></div><button class="primary-button" data-action="${state.role ? "enter-game" : "draw-role"}"><span>${state.role ? t("enterGame") : t("drawRole")}</span><b>↗</b></button><button class="text-button" data-action="lobby">← ${t("back")}</button></div><div class="role-card-stage"><div class="card-aura"></div><div class="role-card ${state.role ? "revealed" : ""}">${roleImage()}</div><div class="card-caption">${state.role ? t("cardReveal") : (state.lang === "ko" ? "카드 뒷면" : "CARD FACE DOWN")}</div></div></main>`;
 }
 
+function currentBallot() {
+  const game = state.gameState;
+  if (game?.status !== "running" || !game.started_at) return { phase: "waiting" };
+
+  const schedule = game.vote_schedule ?? { investment_seconds: 10, round_seconds: 6, ballot_seconds: 5, rounds: 46 };
+  const now = serverNow();
+  const firstBallot = Date.parse(game.started_at) + schedule.investment_seconds * 1000;
+  const roundDuration = schedule.round_seconds * 1000;
+  const index = Math.floor((now - firstBallot) / roundDuration);
+  if (index < 0) return { phase: "investment", deadline: firstBallot };
+  if (index >= Math.min(schedule.rounds, bills.length)) return { phase: "final", deadline: Date.parse(game.ends_at) };
+
+  const deadline = firstBallot + index * roundDuration + schedule.ballot_seconds * 1000;
+  return { phase: now < deadline ? "open" : "counting", round: index + 1, deadline };
+}
+
+const ballotKey = (ballot) => `${ballot.phase}:${ballot.round ?? 0}`;
+
+function ballotPanel(ballot) {
+  state.ballotKey = ballotKey(ballot);
+  const bill = bills[ballot.round - 1];
+  const voting = ballot.phase === "open";
+  const pending = state.pendingVote?.round === ballot.round;
+  const selected = state.votedRound === ballot.round ? state.selectedVote : null;
+  const phaseTitle = { investment: t("initialInvestment"), final: t("finalSettlement"), waiting: t("waitingTimer") };
+  const title = bill ? (state.lang === "ko" ? bill.titleKo : bill.titleEn) : phaseTitle[ballot.phase];
+  const last = state.gameState?.last_result;
+  const lastResult = last ? `#${last.round} · ${t(last.choice)}` : "—";
+  const votes = ["pass", "compromise", "reject"];
+
+  return `<div class="bill-panel panel"><div class="bill-top">
+    <div class="panel-title"><span class="scale-icon">⚖</span>${t("activeBill")}
+      ${bill ? `<small>#${seatLabel(ballot.round)}/${bills.length}</small>` : ""}
+    </div>
+    <div class="vote-clock"><span>◷ ${voting ? t("voteEnds") : ballot.phase === "counting" ? t("ballotSettling") : ""}</span>
+      <b data-live-timer="vote">${clockText(timeLeft(ballot.deadline))}</b>
+    </div>
+  </div><div class="bill-content">
+    ${bill ? `<div class="bill-category">${safe(bill.category)}</div>` : ""}
+    <h2>${safe(title)}</h2>
+  </div><div class="predicted-row"><span>${state.lang === "ko" ? "직전 투표 결과" : "Previous vote"}</span><b>${safe(lastResult)}</b></div>
+  ${bill ? `<div class="vote-options">${votes.map((vote, index) => `
+    <button class="vote-option ${vote}${selected === vote ? " selected" : ""}" data-action="vote"
+      data-vote="${vote}" data-round="${ballot.round}" ${!voting || pending || selected ? "disabled" : ""}>
+      <span>${["✓", "↔", "×"][index]}</span>${t(vote)}
+    </button>`).join("")}</div><div class="bill-footer"><span>${
+      pending ? t("ballotSubmitting") : selected ? `${t("voteSelected")}: ${t(selected)}` : voting ? t("voteHint") : t("ballotSettling")
+    }</span></div>` : ""}
+  </div>`;
+}
+
 function gameScreen() {
-  const room=currentRoom(); const game=state.gameState;
-  const round=game?.round_number||0; const voting=!!game?.voting_open;
-  const bill=bills[round%bills.length]; const percentage=Math.max(0,Math.min(100,(state.happiness+150)/3));
-  const selected=stocks.find((stock)=>stock.ticker===state.selectedStock)||stocks[0];
-  const votes=["pass","compromise","reject"]; const voteIcons=["✓","↔","×"];
-  const deadline=game?.vote_deadline; const voteSeconds=timeLeft(deadline);
-  return `<main class="screen game-screen"><div class="game-topline"><span><i class="pulse-dot"></i> WORLD ${room.number}: ${room.name}</span><span>${participantBreakdown(game?.human_count ?? 0, game?.bot_count ?? 0)}</span><span class="mono" data-live-timer="game">${clockText(timeLeft(game?.ends_at))}</span></div><div class="game-layout"><aside class="happiness-panel panel"><div class="panel-title">${t("happiness")} <span>ⓘ</span></div><div class="happiness-gauge" role="meter" aria-label="${t("happiness")}" aria-valuemin="-150" aria-valuemax="150" aria-valuenow="${state.happiness}"><div class="gauge-arc" style="--gauge-fill:${percentage * 0.75}%"></div><div class="gauge-center"><strong>${state.happiness}</strong><small> / 150</small></div></div><div class="mood-block"><span class="mood-label"><i class="pulse-dot"></i>${t("happinessMood")}</span><strong>${state.lang==="ko"?"실시간 세계 상태":"LIVE WORLD STATE"}</strong><p>${state.lang==="ko"?"행복도는 법안 투표 결과에 따라 변합니다.":"Happiness changes when each bill is settled."}</p></div></aside><section class="center-column"><div class="bill-panel panel"><div class="bill-top"><div class="panel-title"><span class="scale-icon">⚖</span>${t("activeBill")} <small>#${String(round+1).padStart(2,"0")}/46</small></div><div class="vote-clock"><span>◷ ${t("voteEnds")}</span><b data-live-timer="vote">${clockText(voting?voteSeconds:null)}</b></div></div><div class="bill-content"><div class="bill-category">${bill.category}</div><h2>${state.lang==="ko"?bill.titleKo:bill.titleEn}</h2><p>${state.lang==="ko"?"투표 마감 후 세계 행복도와 기업 주가가 서버에서 정산됩니다.":"The server settles world happiness and stock prices when voting closes."}</p></div><div class="predicted-row"><span>${t("predicted")}</span><b>${round===0?(state.lang==="ko"?"초기 투자 시간":"INITIAL INVESTMENT"):(state.lang==="ko"?`지난 결과: ${game?.last_result?.choice||"대기"}`:`Last result: ${game?.last_result?.choice||"pending"}`)}</b></div><div class="vote-options">${votes.map((vote,i)=>`<button class="vote-option ${vote} ${state.selectedVote===vote?"selected":""}" data-action="vote" data-vote="${vote}" ${(!voting||state.selectedVote)?"disabled":""}><span>${voteIcons[i]}</span>${t(vote)}</button>`).join("")}</div><div class="bill-footer"><span>${state.selectedVote?`${t("voteSelected")}: ${t(state.selectedVote)}`:voting?t("voteHint"):(state.lang==="ko"?"다음 투표를 기다리는 중":"Waiting for the next vote")}</span><span class="small-action">${state.selectedVote?(state.lang==="ko"?"제출 완료":"VOTE SAVED"):voting?t("confirmVote"):(state.lang==="ko"?"대기":"WAITING")}</span></div></div><div class="market-panel panel"><div class="market-heading"><div class="panel-title">▮ ${t("market")} <i class="live-chip">LIVE</i></div><div class="chart-range">${state.lang==="ko"?"실시간 시세":"LIVE PRICES"}</div></div><div class="stock-ticker">${stocks.map((stock)=>`<button data-action="select-stock" data-stock="${stock.ticker}" class="${state.selectedStock===stock.ticker?"active":""}">${stock.ticker} ₵${fmt(quote(stock.ticker))}</button>`).join("")}</div></div></section><aside class="right-column"><div class="assets-panel panel"><div class="panel-title">${t("assets")}</div><small>${t("portfolio")}</small><strong class="asset-value">₵${fmt(assetValue())}</strong><div class="asset-up">${t("cash")}: ₵${fmt(state.cash)}</div><div class="trade-divider"></div><div class="panel-title trade-title">${t("trade")}</div><div class="trade-selected"><b>${selected.ticker}</b><span>${state.lang==="ko"?selected.nameKo:selected.nameEn}</span></div><div class="stock-price">₵${fmt(quote(selected.ticker))}</div><div class="share-quantity"><label for="trade-quantity">${t("quantity")}</label><input id="trade-quantity" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${safe(state.tradeQuantity)}" /><span>${t("owned")} ${fmt(ownedShares(selected.ticker))}</span></div><div class="trade-order-total"><span>${t("orderTotal")}</span><b data-order-total></b></div><p class="trade-hint" data-trade-hint></p><div class="trade-buttons"><button data-action="trade" data-side="buy" disabled>${t("buy")}</button><button data-action="trade" data-side="sell" disabled>${t("sell")}</button></div></div><div class="role-mini panel"><span class="lock-icon">⌑</span><div><small>${t("special")}</small><b>${state.role?roleLabel(state.role):"—"}</b></div></div></aside></div><div class="breaking-news"><span>${t("news")}</span><b>${game?.last_result?`${state.lang==="ko"?"법안":"Bill"} #${game.last_result.round}: ${game.last_result.choice} · ${state.lang==="ko"?"행복도":"Happiness"} ${game.last_result.happiness_change>0?"+":""}${game.last_result.happiness_change}`:(state.lang==="ko"?"첫 투표 결과를 기다리는 중":"Waiting for the first bill to settle")}</b></div><p class="demo-notice">ⓘ ${state.lang==="ko"?"서버에서 투표·주가·자산을 검증합니다.":"Votes, prices and assets are validated by the server."}</p></main>`;
+  const room = currentRoom();
+  const game = state.gameState;
+  const ballot = currentBallot();
+  const percentage = Math.max(0, Math.min(100, (state.happiness + 150) / 3));
+  const selected = stocks.find(stock => stock.ticker === state.selectedStock) ?? stocks[0];
+  return `<main class="screen game-screen"><div class="game-topline"><span><i class="pulse-dot"></i> WORLD ${room.number}: ${room.name}</span><span>${participantBreakdown(game?.human_count ?? 0, game?.bot_count ?? 0)}</span><span class="mono" data-live-timer="game">${clockText(timeLeft(game?.ends_at))}</span></div><div class="game-layout"><aside class="happiness-panel panel"><div class="panel-title">${t("happiness")} <span>ⓘ</span></div><div class="happiness-gauge" role="meter" aria-label="${t("happiness")}" aria-valuemin="-150" aria-valuemax="150" aria-valuenow="${state.happiness}"><div class="gauge-arc" style="--gauge-fill:${percentage * 0.75}%"></div><div class="gauge-center"><strong>${state.happiness}</strong><small> / 150</small></div></div><div class="mood-block"><span class="mood-label"><i class="pulse-dot"></i>${t("happinessMood")}</span><strong>${state.lang==="ko"?"실시간 세계 상태":"LIVE WORLD STATE"}</strong><p>${state.lang==="ko"?"행복도는 법안 투표 결과에 따라 변합니다.":"Happiness changes when each bill is settled."}</p></div></aside><section class="center-column">${ballotPanel(ballot)}<div class="market-panel panel"><div class="market-heading"><div class="panel-title">▮ ${t("market")} <i class="live-chip">LIVE</i></div><div class="chart-range">${state.lang==="ko"?"실시간 시세":"LIVE PRICES"}</div></div><div class="stock-ticker">${stocks.map((stock)=>`<button data-action="select-stock" data-stock="${stock.ticker}" class="${state.selectedStock===stock.ticker?"active":""}">${stock.ticker} ₵${fmt(quote(stock.ticker))}</button>`).join("")}</div></div></section><aside class="right-column"><div class="assets-panel panel"><div class="panel-title">${t("assets")}</div><small>${t("portfolio")}</small><strong class="asset-value">₵${fmt(assetValue())}</strong><div class="asset-up">${t("cash")}: ₵${fmt(state.cash)}</div><div class="trade-divider"></div><div class="panel-title trade-title">${t("trade")}</div><div class="trade-selected"><b>${selected.ticker}</b><span>${state.lang==="ko"?selected.nameKo:selected.nameEn}</span></div><div class="stock-price">₵${fmt(quote(selected.ticker))}</div><div class="share-quantity"><label for="trade-quantity">${t("quantity")}</label><input id="trade-quantity" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${safe(state.tradeQuantity)}" /><span>${t("owned")} ${fmt(ownedShares(selected.ticker))}</span></div><div class="trade-order-total"><span>${t("orderTotal")}</span><b data-order-total></b></div><p class="trade-hint" data-trade-hint></p><div class="trade-buttons"><button data-action="trade" data-side="buy" disabled>${t("buy")}</button><button data-action="trade" data-side="sell" disabled>${t("sell")}</button></div></div><div class="role-mini panel"><span class="lock-icon">⌑</span><div><small>${t("special")}</small><b>${state.role?roleLabel(state.role):"—"}</b></div></div></aside></div><div class="breaking-news"><span>${t("news")}</span><b>${game?.last_result?`${state.lang==="ko"?"법안":"Bill"} #${game.last_result.round}: ${t(game.last_result.choice)} · ${state.lang==="ko"?"행복도":"Happiness"} ${game.last_result.happiness_change>0?"+":""}${game.last_result.happiness_change}`:(state.lang==="ko"?"첫 투표 결과를 기다리는 중":"Waiting for the first bill to settle")}</b></div><p class="demo-notice">ⓘ ${state.lang==="ko"?"서버에서 투표·주가·자산을 검증합니다.":"Votes, prices and assets are validated by the server."}</p></main>`;
 }
 function resultsScreen() {
   const room=currentRoom(); const rows=state.gameState?.results||[];
-  return `<main class="screen results-screen"><div class="results-hero"><div class="eyebrow"><span class="eyebrow-line"></span>${t("results")} · WORLD ${room.number}</div><h1>${state.lang==="ko"?"경기 종료":"MATCH COMPLETE"}</h1><p>${state.lang==="ko"?"서버가 최종 자산 순위를 정산했습니다.":"The server has settled final player assets."}</p></div><div class="results-summary"><div class="summary-card"><small>${t("finalHappiness")}</small><strong>${state.gameState?.happiness??0}</strong></div><div class="summary-card"><small>${t("yourMission")}</small><strong class="mission-result">${state.role?roleLabel(state.role):"—"}</strong></div></div><section class="leaderboard panel"><div class="leaderboard-heading"><div><div class="eyebrow">${t("leaderboard")}</div><h2>WORLD ${room.number}: ${room.name}</h2></div><span>${rows.length} ${t("players")}</span></div><div class="leaderboard-table"><div class="leader-row table-head"><span>${t("rank")}</span><span>${t("player")}</span><span>${t("role")}</span><span>${t("finalAssets")}</span></div>${rows.map((row,i)=>{const total=Number(row.cash)+Object.entries(row.holdings||{}).reduce((sum,[ticker,qty])=>sum+quote(ticker)*Number(qty),0);return `<div class="leader-row ${row.is_bot ? "bot" : row.user_id === state.userId ? "you" : ""}"><span class="rank-number">${String(i+1).padStart(2,"0")}</span><span>${safe(resultPlayerName(row))}</span><span>${row.role?roleLabel(row.role):"—"}</span><b>₵${fmt(total)}</b></div>`}).join("")}</div></section><div class="result-actions"><button class="primary-button" data-action="replay"><span>${t("playNewMatch")}</span><b>↗</b></button><button class="secondary-button" data-action="home">${t("returnHome")}</button></div></main>`;
+  return `<main class="screen results-screen"><div class="results-hero"><div class="eyebrow"><span class="eyebrow-line"></span>${t("results")} · WORLD ${room.number}</div><h1>${state.lang==="ko"?"경기 종료":"MATCH COMPLETE"}</h1><p>${state.lang==="ko"?"서버가 최종 자산 순위를 정산했습니다.":"The server has settled final player assets."}</p></div><div class="results-summary"><div class="summary-card"><small>${t("finalHappiness")}</small><strong>${state.gameState?.happiness??0}</strong></div><div class="summary-card"><small>${t("role")}</small><strong class="mission-result">${state.role?roleLabel(state.role):"—"}</strong></div></div><section class="leaderboard panel"><div class="leaderboard-heading"><div><div class="eyebrow">${t("leaderboard")}</div><h2>WORLD ${room.number}: ${room.name}</h2></div><span>${rows.length} ${t("players")}</span></div><div class="leaderboard-table"><div class="leader-row table-head"><span>${t("rank")}</span><span>${t("player")}</span><span>${t("role")}</span><span>${t("finalAssets")}</span></div>${rows.map((row,i)=>{const total=Number(row.cash)+Object.entries(row.holdings||{}).reduce((sum,[ticker,qty])=>sum+quote(ticker)*Number(qty),0);return `<div class="leader-row ${row.is_bot ? "bot" : row.user_id === state.userId ? "you" : ""}"><span class="rank-number">${String(i+1).padStart(2,"0")}</span><span>${safe(resultPlayerName(row))}</span><span>${row.role?roleLabel(row.role):"—"}</span><b>₵${fmt(total)}</b></div>`}).join("")}</div></section><div class="result-actions"><button class="primary-button" data-action="replay"><span>${t("playNewMatch")}</span><b>↗</b></button><button class="secondary-button" data-action="home">${t("returnHome")}</button></div></main>`;
 }
 function render() {
   const screens = { home: homeScreen, worlds: worldsScreen, lobby: lobbyScreen, role: roleScreen, game: gameScreen, results: resultsScreen };
   const app = document.getElementById("app");
-  const restoreQuantityFocus = document.activeElement?.id === "trade-quantity";
+  const focused = document.activeElement;
+  const restoreQuantityFocus = focused?.id === "trade-quantity";
+  const restoreNicknameFocus = focused?.id === "nickname";
+  const nicknameSelection = restoreNicknameFocus ? [focused.selectionStart, focused.selectionEnd] : null;
   app.innerHTML = `${topbar()}${(screens[state.screen] || homeScreen)()}<footer class="footer"><span>© MAD WORLD</span><span>${t("tagline")}</span><span>${state.backendReady ? "SUPABASE LIVE · WORLD 01" : "PREVIEW MODE"}</span></footer>${state.toast ? `<div class="toast" role="status">${safe(state.toast)}</div>` : ""}`;
   app.querySelectorAll("[data-card-fallback]").forEach((image) => {
     const useOriginal = () => { image.src = image.dataset.cardFallback; };
     image.addEventListener("error", useOriginal, { once: true });
   });
+  document.documentElement.lang = state.lang;
+  const nicknameInput = app.querySelector("#nickname");
+  if (nicknameInput) {
+    nicknameInput.addEventListener("input", () => { state.nickname = nicknameInput.value; });
+    if (nicknameSelection) {
+      nicknameInput.focus({ preventScroll: true });
+      nicknameInput.setSelectionRange(...nicknameSelection);
+    }
+  }
   const quantityInput = app.querySelector("#trade-quantity");
   if (quantityInput) {
     quantityInput.addEventListener("input", () => {
@@ -348,15 +417,19 @@ function render() {
 }
 
 async function initBackend() {
+  if (state.connecting) return;
+  state.connecting = true;
   try {
     const response=await fetch("/api/config",{cache:"no-store"});
     if(!response.ok) throw new Error("Game server configuration is unavailable");
     const config=await response.json();
     if(!config.supabaseUrl||!config.supabasePublishableKey) throw new Error("Game server is not configured");
-    supabase=createClient(config.supabaseUrl,config.supabasePublishableKey);
+    const { createClient } = await import(supabaseModule);
+    supabase = createClient(config.supabaseUrl, config.supabasePublishableKey);
     const {data:{session}}=await supabase.auth.getSession();
     if(!session){const {data,error}=await supabase.auth.signInAnonymously();if(error)throw error;state.userId=data.user?.id||null;}
     else state.userId=session.user?.id||null;
+    if (!state.userId) throw new Error("Game guest session unavailable");
     const {data:servers,error}=await supabase.from("mad_world_servers").select("slug,name,capacity").eq("slug","genesis");
     if(error)throw error;
     if(servers?.[0])rooms=[{...rooms[0],name:servers[0].name,capacity:servers[0].capacity}];
@@ -367,13 +440,7 @@ async function initBackend() {
       state.lobbyId = savedLobby;
       const ok = await syncGameState(false);
       if (ok) {
-        const { data: role, error: roleError } = await supabase
-          .from("mad_world_private_roles")
-          .select("role_id")
-          .eq("lobby_id", savedLobby)
-          .eq("user_id", state.userId)
-          .maybeSingle();
-        if (!roleError) state.role = role?.role_id ?? null;
+        await restoreRole(savedLobby);
         if (state.gameState.status === "finished") {
           state.screen = "results";
         } else {
@@ -381,31 +448,52 @@ async function initBackend() {
           await refreshRoster();
           subscribeLobby();
         }
-      } else {
+      } else if (state.gameSyncError?.message === "Join the world first") {
         state.lobbyId = null;
-        state.gameState = null;
         localStorage.removeItem("mad-world-lobby");
+      } else {
+        state.screen = "lobby";
+        subscribeLobby();
       }
     }
     startLiveLoops();
     render();
   } catch(error) {
     state.backendReady=false;state.backendMessage=error?.message||"Game server unavailable";
-    console.error("MAD WORLD backend unavailable:",state.backendMessage);render();
+    console.error("MAD WORLD backend unavailable:", state.backendMessage);
+    render();
+  } finally {
+    state.connecting = false;
   }
+}
+
+async function restoreRole(lobbyId) {
+  const { data, error } = await supabase.from("mad_world_private_roles")
+    .select("role_id").eq("lobby_id", lobbyId).eq("user_id", state.userId).maybeSingle();
+  if (!error && data?.role_id && state.lobbyId === lobbyId) state.role = data.role_id;
 }
 
 async function syncGameState(shouldRender=true) {
   if(!supabase||!state.backendReady||!state.lobbyId)return false;
   const lobbyId = state.lobbyId;
-  const {data,error}=await supabase.rpc("mad_world_get_game_state",{p_lobby_id:lobbyId});
+  const requestedAt = Date.now();
+  const { data, error } = await supabase.rpc("mad_world_get_game_state", { p_lobby_id: lobbyId });
   if (lobbyId !== state.lobbyId) return false;
-  if(error){state.backendMessage=error.message;return false;}
-  const previous=state.gameState;
-  state.gameState=data;state.serverOffsetMs=new Date(data.server_now).getTime()-Date.now();
-  state.happiness=Number(data.happiness??state.happiness);state.cash=Number(data.cash??state.cash);
-  state.holdings=data.holdings||{};state.market=data.market||{};state.billIndex=Number(data.round_number||0);
-  state.selectedVote=data.my_vote||null;state.selectedStock=state.selectedStock||"HUMN";
+  state.gameSyncError = error;
+  if (error || !data) return false;
+  const previous = state.gameState;
+  if (previous && data.server_now < previous.server_now) return true;
+  state.gameState = data;
+  state.serverOffsetMs = Date.parse(data.server_now) - (requestedAt + Date.now()) / 2;
+  state.happiness = Number(data.happiness ?? state.happiness);
+  state.cash = Number(data.cash ?? state.cash);
+  state.holdings = data.holdings ?? {};
+  state.market = data.market ?? {};
+  const serverRound = data.round_number + 1;
+  if (data.my_vote && (state.votedRound === null || serverRound >= state.votedRound)) {
+    state.votedRound = serverRound;
+    state.selectedVote = data.my_vote;
+  }
   const fields = [
     "status", "round_number", "voting_open", "vote_deadline", "happiness", "market",
     "player_count", "human_count", "bot_count", "my_vote", "cash", "holdings", "last_result",
@@ -428,12 +516,22 @@ function tickLiveClocks(){
   });
   document.querySelectorAll('[data-live-timer="recruitment"]').forEach(el=>{const g=state.gameState;el.textContent=clockText(g?.status==="running"?timeLeft(g.ends_at):timeLeft(g?.recruitment_deadline));});
   document.querySelectorAll('[data-live-timer="game"]').forEach(el=>{el.textContent=clockText(timeLeft(state.gameState?.ends_at));});
-  document.querySelectorAll('[data-live-timer="vote"]').forEach(el=>{el.textContent=state.gameState?.voting_open?clockText(timeLeft(state.gameState.vote_deadline)):"--:--";});
+  if (state.screen === "game") {
+    const ballot = currentBallot();
+    if (state.ballotKey !== ballotKey(ballot)) {
+      render();
+      return;
+    }
+    document.querySelectorAll('[data-live-timer="vote"]').forEach(el => {
+      el.textContent = ballot.phase === "counting" ? "00:00" : clockText(timeLeft(ballot.deadline));
+    });
+    if (timeLeft(state.gameState?.ends_at) === 0) updateTradeControls(document);
+  }
 }
 function startLiveLoops() {
   clearInterval(state.liveTimer);
   clearInterval(state.syncTimer);
-  state.liveTimer = setInterval(tickLiveClocks, 1000);
+  state.liveTimer = setInterval(tickLiveClocks, 250);
   state.syncTimer = setInterval(async () => {
     if (state.lobbyId && state.gameState?.status !== "finished") {
       await syncGameState(true);
@@ -469,7 +567,11 @@ function dismissFinishedMatch() {
 }
 
 async function joinRoom(serverSlug) {
-  if(!state.backendReady){flash(state.lang==="ko"?"게임 서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.":"Game server unavailable. Please try again.");return;}
+  if (!state.backendReady) {
+    await initBackend();
+    if (!state.backendReady) { flash(t("retryConnection")); return; }
+    if (state.screen !== "worlds") return;
+  }
   if (state.joining) return;
   state.joining = true;
   const nicknameInput = document.getElementById("nickname");
@@ -480,10 +582,29 @@ async function joinRoom(serverSlug) {
   const joined = Array.isArray(data) ? data[0] : data;
   if (!joined?.lobby_id) { flash(state.lang === "ko" ? "경기 정보를 불러오지 못했습니다." : "Could not load the match."); return; }
   unsubscribeLobby();
-  state.lobbyId=joined.lobby_id;state.roomId="genesis";state.role=null;state.happiness=50;state.cash=1000000;state.holdings={};state.market={};state.billIndex=0;state.selectedVote=null;
-  localStorage.setItem("mad-world-lobby",state.lobbyId);localStorage.setItem("mad-world-nickname",state.nickname);
-  state.gameState = null; state.playerRoster = [];
-  state.screen="lobby";await syncGameState(false);await refreshRoster();subscribeLobby();render();
+  if (state.lobbyId !== joined.lobby_id) {
+    state.role = null;
+    state.happiness = 50;
+    state.cash = 1000000;
+    state.holdings = {};
+    state.market = {};
+    state.tradeQuantity = "1";
+    state.selectedVote = null;
+    state.votedRound = null;
+    state.pendingVote = null;
+    state.gameState = null;
+    state.playerRoster = [];
+  }
+  state.lobbyId = joined.lobby_id;
+  localStorage.setItem("mad-world-lobby", state.lobbyId);
+  localStorage.setItem("mad-world-nickname", state.nickname);
+  state.screen = "lobby";
+  render();
+  await syncGameState(false);
+  await restoreRole(joined.lobby_id);
+  await refreshRoster();
+  subscribeLobby();
+  render();
 }
 
 async function refreshRoster(){
@@ -498,14 +619,42 @@ async function refreshRoster(){
 
 async function drawRole() {
   if(!supabase||!state.backendReady||!state.lobbyId){flash(state.lang==="ko"?"먼저 서버에 입장해 주세요.":"Join the world first.");return;}
-  const {data,error}=await supabase.rpc("mad_world_draw_role",{p_lobby_id:state.lobbyId});
-  if(error){flash(error.message);return;}state.role=data;render();
+  const lobbyId = state.lobbyId;
+  const { data, error } = await supabase.rpc("mad_world_draw_role", { p_lobby_id: lobbyId });
+  if (state.lobbyId !== lobbyId) return;
+  if (error) { flash(error.message); return; }
+  state.role = data;
+  render();
 }
 
-async function submitVote(choice) {
-  if(!state.gameState?.voting_open||state.selectedVote)return;
-  const {error}=await supabase.rpc("mad_world_submit_vote",{p_lobby_id:state.lobbyId,p_round:state.gameState.round_number+1,p_choice:choice});
-  if(error){flash(error.message);return;}await syncGameState(false);render();
+async function submitVote(choice, round) {
+  const ballot = currentBallot();
+  if (ballot.phase !== "open" || round !== ballot.round || state.votedRound === round || state.pendingVote?.round === round) return;
+
+  const pending = { lobbyId: state.lobbyId, round };
+  state.pendingVote = pending;
+  render();
+  const { error } = await supabase.rpc("mad_world_submit_vote", {
+    p_lobby_id: pending.lobbyId,
+    p_round: round,
+    p_choice: choice,
+  });
+  if (state.pendingVote === pending) state.pendingVote = null;
+  if (state.lobbyId !== pending.lobbyId) return;
+  if (error) {
+    const messages = {
+      "Voting is closed for this bill": t("ballotClosed"),
+      "Vote already submitted": t("ballotAlreadySaved"),
+    };
+    flash(messages[error.message] ?? error.message);
+  } else {
+    if (state.votedRound === null || round >= state.votedRound) {
+      state.votedRound = round;
+      state.selectedVote = choice;
+    }
+    render();
+  }
+  await syncGameState();
 }
 
 async function trade(side) {
@@ -525,6 +674,7 @@ async function trade(side) {
       const message = {
         "Not enough cash": t("notEnoughCash"),
         "Not enough shares": t("notEnoughShares"),
+        "Trading is only available during a live match": state.lang === "ko" ? "경기 중에만 거래할 수 있어요." : error.message,
       }[error.message] ?? error.message;
       flash(message);
       return;
@@ -573,7 +723,7 @@ function bindActions(root) {
     if (action === "role-screen") { state.screen = "role"; render(); return; }
     if (action === "draw-role") { void drawRole(); return; }
     if (action === "enter-game") { if(state.gameState?.status!=="running"){flash(state.lang==="ko"?"모집 타이머가 끝날 때까지 기다려 주세요.":"Wait for the recruitment timer to finish.");return;} state.screen="game"; render(); return; }
-    if (action === "vote") { void submitVote(el.dataset.vote); return; }
+    if (action === "vote") { void submitVote(el.dataset.vote, Number(el.dataset.round)); return; }
     if (action === "trade") { void trade(el.dataset.side); return; }
     if (action === "select-stock") { state.selectedStock = el.dataset.stock; render(); return; }
     if (action === "results") { if(state.gameState?.status==="finished"){state.screen="results";render();} return; }
