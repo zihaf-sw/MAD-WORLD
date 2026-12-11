@@ -147,7 +147,14 @@ const copy = {
   assets: ["보유 자산", "YOUR ASSETS"],
   portfolio: ["총 자산", "TOTAL ASSETS"],
   initialInvestment: ["초기 투자", "Initial investment"],
-  finalSettlement: ["최종 정산", "Final settlement"],
+  finalSettlement: ["마지막 투표 종료", "Voting is complete"],
+  finalCountdown: ["결과 발표까지", "Results in"],
+  finalSettlementHelp: [
+    "경기 종료 전까지 거래할 수 있어요. 종료되면 남은 현금과 보유 주식의 최종 가치를 합산해 순위를 정합니다.",
+    "You can trade until the match ends. Final rankings use your remaining cash plus the final value of your shares.",
+  ],
+  recruitmentStartsIn: ["모집 종료까지", "Recruitment ends in"],
+  matchInProgress: ["경기 진행 중", "Match in progress"],
   ballotSettling: ["투표 집계 중", "Counting votes"],
   ballotSubmitting: ["투표 제출 중…", "Submitting vote…"],
   ballotClosed: ["이 법안의 투표가 마감됐어요.", "Voting for this bill has closed."],
@@ -198,6 +205,8 @@ const state = {
   toast: "", toastTimer: null,
 };
 let supabase = null;
+let mountedViewKey = "";
+let mountedRoster = null;
 
 const t = (key) => copy[key]?.[state.lang === "ko" ? 0 : 1] ?? key;
 const fmt = (value) => new Intl.NumberFormat(state.lang === "ko" ? "ko-KR" : "en-US").format(Math.round(value));
@@ -237,14 +246,20 @@ function orderDetails() {
   };
 }
 
+function setText(element, value) {
+  if (element && element.textContent !== value) element.textContent = value;
+}
+
 function updateTradeControls(root) {
   const input = root.querySelector("#trade-quantity");
   if (!input) return;
   const order = orderDetails();
-  root.querySelector("[data-order-total]").textContent = order.valid ? `₵${fmt(order.total)}` : "—";
-  root.querySelector("[data-trade-hint]").textContent = `${t("availableToBuy")} ${fmt(order.maximumBuy)}`;
-  root.querySelector('[data-side="buy"]').disabled = !order.buy;
-  root.querySelector('[data-side="sell"]').disabled = !order.sell;
+  setText(root.querySelector("[data-order-total]"), order.valid ? `₵${fmt(order.total)}` : "—");
+  setText(root.querySelector("[data-trade-hint]"), `${t("availableToBuy")} ${fmt(order.maximumBuy)}`);
+  const buy = root.querySelector('[data-side="buy"]');
+  const sell = root.querySelector('[data-side="sell"]');
+  if (buy.disabled === order.buy) buy.disabled = !order.buy;
+  if (sell.disabled === order.sell) sell.disabled = !order.sell;
 }
 
 function topbar() {
@@ -310,12 +325,51 @@ function resultPlayerName(row) {
 }
 
 function lobbyScreen() {
-  const room=currentRoom(); const game=state.gameState; const roster=state.playerRoster;
+  const room = currentRoom();
+  return `<main class="screen sub-screen">
+    <div class="lobby-header"><div>
+      <div class="eyebrow"><span class="eyebrow-line"></span>${t("lobbyTitle")}</div>
+      <h1>WORLD ${room.number}: <em>${room.name}</em></h1><p>${t("lobbySub")}</p>
+    </div><div class="lobby-count">
+      <strong><b data-lobby-total></b><span>/${room.capacity ?? 50}</span></strong>
+      <small data-lobby-breakdown></small>
+    </div></div>
+    <div class="lobby-panel">
+      <div class="panel-heading"><span>${t("playersJoined")}</span><span class="mono" data-lobby-status></span></div>
+      <div class="player-grid" data-lobby-roster></div>
+    </div>
+    <div class="lobby-bottom">
+      <div class="recruitment-clock"><span class="clock-ring" data-live-timer="recruitment"></span>
+        <span><small data-lobby-clock-label></small><b data-lobby-note></b></span>
+      </div>
+      <button class="primary-button" data-action="role-screen"><span>${t("assignRole")}</span><b>↗</b></button>
+    </div>
+    <button class="text-button" data-action="worlds">← ${t("back")}</button>
+  </main>`;
+}
+
+function updateLobbyView(root) {
+  const game = state.gameState;
+  const roster = state.playerRoster;
   const botCount = game?.bot_count ?? roster.filter(player => player.user_id === null).length;
-  const humanCount = game?.human_count ?? (roster.length - botCount);
-  const timer=game?.status==="running"?clockText(timeLeft(game.ends_at)):clockText(timeLeft(game?.recruitment_deadline));
-  const started=game?.status==="running";
-  return `<main class="screen sub-screen"><div class="lobby-header"><div><div class="eyebrow"><span class="eyebrow-line"></span>${t("lobbyTitle")}</div><h1>WORLD ${room.number}: <em>${room.name}</em></h1><p>${t("lobbySub")}</p></div><div class="lobby-count"><strong>${game?.player_count??roster.length}<span>/${room.capacity ?? 50}</span></strong><small>${participantBreakdown(humanCount, botCount)}</small></div></div><div class="lobby-panel"><div class="panel-heading"><span>${t("playersJoined")}</span><span class="mono">${started?"WORLD LIVE":(state.lang==="ko"?`모집 중 · 시작까지 ${timer}`:`RECRUITING · STARTS IN ${timer}`)}</span></div><div class="player-grid">${roster.map((player,i)=>`<div class="player-pill ${player.user_id === null ? "bot" : player.user_id === state.userId ? "you" : ""}"><span class="avatar avatar-${i%5}">${player.player_number == null ? safe(player.nickname.slice(0,3)) : "#" + seatLabel(player.player_number)}</span><span>${safe(player.nickname)}</span>${player.user_id && player.user_id===state.userId?`<i>${t("currentPlayer")}</i>`:""}</div>`).join("")||`<p>${state.lang==="ko"?"참가자를 불러오는 중…":"Loading players…"}</p>`}</div></div><div class="lobby-bottom"><div class="recruitment-clock"><span class="clock-ring" data-live-timer="recruitment">${timer}</span><span><small>${started?t("gameLabel"):t("waitingTimer")}</small><b>${started?(state.lang==="ko"?"진행 중":"IN PROGRESS"):t("botRecruitment")}</b></span></div><button class="primary-button" data-action="role-screen"><span>${t("assignRole")}</span><b>↗</b></button></div><button class="text-button" data-action="worlds">← ${t("back")}</button></main>`;
+  const humanCount = game?.human_count ?? roster.length - botCount;
+  const started = game?.status === "running";
+  setText(root.querySelector("[data-lobby-total]"), fmt(game?.player_count ?? roster.length));
+  setText(root.querySelector("[data-lobby-breakdown]"), participantBreakdown(humanCount, botCount));
+  setText(root.querySelector("[data-lobby-clock-label]"), started ? t("gameLabel") : t("waitingTimer"));
+  setText(root.querySelector("[data-lobby-note]"), started ? t("matchInProgress") : t("botRecruitment"));
+
+  if (mountedRoster === roster) return;
+  mountedRoster = roster;
+  root.querySelector("[data-lobby-roster]").innerHTML = roster.map((player, index) => {
+    const isBot = player.user_id === null;
+    const isYou = !isBot && player.user_id === state.userId;
+    const avatar = player.player_number == null ? safe(player.nickname.slice(0, 3)) : "#" + seatLabel(player.player_number);
+    return `<div class="player-pill ${isBot ? "bot" : isYou ? "you" : ""}">
+      <span class="avatar avatar-${index % 5}">${avatar}</span>
+      <span>${safe(player.nickname)}</span>${isYou ? `<i>${t("currentPlayer")}</i>` : ""}
+    </div>`;
+  }).join("") || (state.lang === "ko" ? "<p>참가자를 불러오는 중…</p>" : "<p>Loading players…</p>");
 }
 function roleScreen() {
   return `<main class="screen role-screen"><div class="role-copy"><div class="eyebrow"><span class="eyebrow-line"></span>${t("roleTitle")}</div><h1>${state.role ? t("cardReveal") : (state.lang === "ko" ? "당신의 목적은<br /><em>아직 비밀입니다.</em>" : "Your objective<br /><em>is still secret.</em>")}</h1><p>${t("roleSub")}</p><div class="role-lock-note"><span class="lock-icon">⌑</span><span>${state.lang === "ko" ? "직업과 승리 조건은 본인에게만 표시됩니다." : "Your role and victory condition are private."}</span></div><button class="primary-button" data-action="${state.role ? "enter-game" : "draw-role"}"><span>${state.role ? t("enterGame") : t("drawRole")}</span><b>↗</b></button><button class="text-button" data-action="lobby">← ${t("back")}</button></div><div class="role-card-stage"><div class="card-aura"></div><div class="role-card ${state.role ? "revealed" : ""}">${roleImage()}</div><div class="card-caption">${state.role ? t("cardReveal") : (state.lang === "ko" ? "카드 뒷면" : "CARD FACE DOWN")}</div></div></main>`;
@@ -339,37 +393,54 @@ function currentBallot() {
 
 const ballotKey = (ballot) => `${ballot.phase}:${ballot.round ?? 0}`;
 
-function ballotPanel(ballot) {
+function ballotPanel() {
+  return `<div class="bill-panel panel">
+    <div class="bill-top">
+      <div class="panel-title"><span class="scale-icon">⚖</span>${t("activeBill")} <small data-ballot-number></small></div>
+      <div class="vote-clock"><span data-ballot-clock-label></span><b data-live-timer="vote"></b></div>
+    </div>
+    <div class="bill-content">
+      <div class="bill-category" data-ballot-category></div>
+      <h2 data-ballot-title></h2><p data-ballot-detail hidden></p>
+    </div>
+    <div class="predicted-row"><span>${state.lang === "ko" ? "직전 투표 결과" : "Previous vote"}</span><b data-ballot-result></b></div>
+    <div class="vote-options" hidden>${["pass", "compromise", "reject"].map((vote, index) => `
+      <button class="vote-option ${vote}" data-action="vote" data-vote="${vote}" disabled>
+        <span>${["✓", "↔", "×"][index]}</span>${t(vote)}
+      </button>`).join("")}</div>
+    <div class="bill-footer" hidden><span data-ballot-feedback></span></div>
+  </div>`;
+}
+
+function updateBallotPanel(root, ballot) {
   state.ballotKey = ballotKey(ballot);
   const bill = bills[ballot.round - 1];
   const voting = ballot.phase === "open";
-  const pending = state.pendingVote?.round === ballot.round;
+  const pending = state.pendingVote?.round === ballot.round && !!bill;
   const selected = state.votedRound === ballot.round ? state.selectedVote : null;
   const phaseTitle = { investment: t("initialInvestment"), final: t("finalSettlement"), waiting: t("waitingTimer") };
-  const title = bill ? (state.lang === "ko" ? bill.titleKo : bill.titleEn) : phaseTitle[ballot.phase];
   const last = state.gameState?.last_result;
-  const lastResult = last ? `#${last.round} · ${t(last.choice)}` : "—";
-  const votes = ["pass", "compromise", "reject"];
 
-  return `<div class="bill-panel panel"><div class="bill-top">
-    <div class="panel-title"><span class="scale-icon">⚖</span>${t("activeBill")}
-      ${bill ? `<small>#${seatLabel(ballot.round)}/${bills.length}</small>` : ""}
-    </div>
-    <div class="vote-clock"><span>◷ ${voting ? t("voteEnds") : ballot.phase === "counting" ? t("ballotSettling") : ""}</span>
-      <b data-live-timer="vote">${clockText(timeLeft(ballot.deadline))}</b>
-    </div>
-  </div><div class="bill-content">
-    ${bill ? `<div class="bill-category">${safe(bill.category)}</div>` : ""}
-    <h2>${safe(title)}</h2>
-  </div><div class="predicted-row"><span>${state.lang === "ko" ? "직전 투표 결과" : "Previous vote"}</span><b>${safe(lastResult)}</b></div>
-  ${bill ? `<div class="vote-options">${votes.map((vote, index) => `
-    <button class="vote-option ${vote}${selected === vote ? " selected" : ""}" data-action="vote"
-      data-vote="${vote}" data-round="${ballot.round}" ${!voting || pending || selected ? "disabled" : ""}>
-      <span>${["✓", "↔", "×"][index]}</span>${t(vote)}
-    </button>`).join("")}</div><div class="bill-footer"><span>${
-      pending ? t("ballotSubmitting") : selected ? `${t("voteSelected")}: ${t(selected)}` : voting ? t("voteHint") : t("ballotSettling")
-    }</span></div>` : ""}
-  </div>`;
+  setText(root.querySelector("[data-ballot-number]"), bill ? `#${seatLabel(ballot.round)}/${bills.length}` : "");
+  setText(root.querySelector("[data-ballot-category]"), bill?.category ?? "");
+  setText(root.querySelector("[data-ballot-title]"), bill ? (state.lang === "ko" ? bill.titleKo : bill.titleEn) : phaseTitle[ballot.phase]);
+  setText(root.querySelector("[data-ballot-result]"), last ? `#${last.round} · ${t(last.choice)}` : "—");
+  const clockLabel = { investment: t("initialInvestment"), open: t("voteEnds"),
+    counting: t("ballotSettling"), final: t("finalCountdown") };
+  setText(root.querySelector("[data-ballot-clock-label]"), clockLabel[ballot.phase] ?? "");
+  const detail = root.querySelector("[data-ballot-detail]");
+  detail.hidden = ballot.phase !== "final";
+  setText(detail, detail.hidden ? "" : t("finalSettlementHelp"));
+
+  root.querySelector(".vote-options").hidden = !bill;
+  root.querySelector(".bill-footer").hidden = !bill;
+  for (const button of root.querySelectorAll("[data-vote]")) {
+    button.dataset.round = ballot.round ?? "";
+    button.disabled = !voting || pending || !!selected;
+    button.classList.toggle("selected", selected === button.dataset.vote);
+  }
+  setText(root.querySelector("[data-ballot-feedback]"),
+    pending ? t("ballotSubmitting") : selected ? `${t("voteSelected")}: ${t(selected)}` : voting ? t("voteHint") : t("ballotSettling"));
 }
 
 function tradePanel() {
@@ -377,7 +448,7 @@ function tradePanel() {
   return `<section class="trade-panel panel" aria-labelledby="trade-title">
     <div class="trade-heading">
       <h2 id="trade-title">${t("trade")}</h2>
-      <span>${t("cash")} <strong>₵${fmt(state.cash)}</strong></span>
+      <span>${t("cash")} <strong data-trade-cash></strong></span>
     </div>
     <div class="order-fields">
       <label for="trade-stock">${t("stock")}
@@ -392,12 +463,12 @@ function tradePanel() {
       </label>
     </div>
     <dl class="order-prices">
-      <div><dt>${t("perShare")}</dt><dd>₵${fmt(quote(ticker))}</dd></div>
+      <div><dt>${t("perShare")}</dt><dd data-trade-price></dd></div>
       <div><dt>${t("orderTotal")}</dt><dd data-order-total></dd></div>
     </dl>
     <div class="order-holdings">
       <span data-trade-hint></span>
-      <span>${t("owned")} ${fmt(ownedShares(ticker))}</span>
+      <span data-trade-owned></span>
     </div>
     <div class="trade-buttons">
       <button data-action="trade" data-side="buy" disabled>${t("buy")}</button>
@@ -407,12 +478,11 @@ function tradePanel() {
 }
 
 function happinessPanel() {
-  const percentage = Math.max(0, Math.min(100, (state.happiness + 150) / 3));
   return `<section class="happiness-panel panel">
     <div class="panel-title">${t("happiness")}</div>
     <div class="happiness-gauge" role="meter" aria-label="${t("happiness")}" aria-valuemin="-150" aria-valuemax="150" aria-valuenow="${state.happiness}">
-      <div class="gauge-arc" style="--gauge-fill:${percentage * 0.75}%"></div>
-      <div class="gauge-center"><strong>${state.happiness}</strong><small> / 150</small></div>
+      <div class="gauge-arc"></div>
+      <div class="gauge-center"><strong data-world-happiness></strong><small> / 150</small></div>
     </div>
     <div class="mood-block"><span class="mood-label"><i class="pulse-dot"></i>${t("happinessMood")}</span>
       <p>${state.lang === "ko" ? "행복도는 법안 투표 결과에 따라 변합니다." : "Happiness changes when each bill is settled."}</p>
@@ -433,31 +503,57 @@ function marketPanel() {
 
 function gameScreen() {
   const room = currentRoom();
+  return `<main class="screen game-screen">
+    <div class="game-topline">
+      <span><i class="pulse-dot"></i> WORLD ${room.number}: ${room.name}</span>
+      <span data-game-participants></span>
+      <span class="mono" data-live-timer="game"></span>
+    </div>
+    <div class="game-layout">
+      ${tradePanel()}
+      ${ballotPanel()}
+      ${happinessPanel()}
+      ${marketPanel()}
+      <aside class="portfolio-panel panel">
+        <div><small>${t("portfolio")}</small><strong class="asset-value" data-game-assets></strong></div>
+        <div><small>${t("role")}</small><b data-game-role></b></div>
+      </aside>
+    </div>
+    <div class="breaking-news"><span>${t("news")}</span><b data-game-news></b></div>
+  </main>`;
+}
+function updateGameView(root) {
   const game = state.gameState;
   const last = game?.last_result;
   const news = last
     ? `${state.lang === "ko" ? "법안" : "Bill"} #${last.round}: ${t(last.choice)} · ${t("happiness")} ${last.happiness_change > 0 ? "+" : ""}${last.happiness_change}`
     : state.lang === "ko" ? "첫 투표 결과를 기다리는 중" : "Waiting for the first bill to settle";
 
-  return `<main class="screen game-screen">
-    <div class="game-topline">
-      <span><i class="pulse-dot"></i> WORLD ${room.number}: ${room.name}</span>
-      <span>${participantBreakdown(game?.human_count ?? 0, game?.bot_count ?? 0)}</span>
-      <span class="mono" data-live-timer="game">${clockText(timeLeft(game?.ends_at))}</span>
-    </div>
-    <div class="game-layout">
-      ${tradePanel()}
-      ${ballotPanel(currentBallot())}
-      ${happinessPanel()}
-      ${marketPanel()}
-      <aside class="portfolio-panel panel">
-        <div><small>${t("portfolio")}</small><strong class="asset-value">₵${fmt(assetValue())}</strong></div>
-        <div><small>${t("role")}</small><b>${state.role ? roleLabel(state.role) : "—"}</b></div>
-      </aside>
-    </div>
-    <div class="breaking-news"><span>${t("news")}</span><b>${safe(news)}</b></div>
-  </main>`;
+  setText(root.querySelector("[data-game-participants]"), participantBreakdown(game?.human_count ?? 0, game?.bot_count ?? 0));
+  setText(root.querySelector("[data-game-assets]"), `₵${fmt(assetValue())}`);
+  setText(root.querySelector("[data-game-role]"), state.role ? roleLabel(state.role) : "—");
+  setText(root.querySelector("[data-game-news]"), news);
+  setText(root.querySelector("[data-world-happiness]"), fmt(state.happiness));
+  const meter = root.querySelector(".happiness-gauge");
+  const percentage = Math.max(0, Math.min(100, (state.happiness + 150) / 3));
+  meter.setAttribute("aria-valuenow", state.happiness);
+  meter.querySelector(".gauge-arc").style.setProperty("--gauge-fill", `${percentage * 0.75}%`);
+
+  const ticker = state.selectedStock;
+  const stockInput = root.querySelector("#trade-stock");
+  if (stockInput.value !== ticker) stockInput.value = ticker;
+  setText(root.querySelector("[data-trade-cash]"), `₵${fmt(state.cash)}`);
+  setText(root.querySelector("[data-trade-price]"), `₵${fmt(quote(ticker))}`);
+  setText(root.querySelector("[data-trade-owned]"), `${t("owned")} ${fmt(ownedShares(ticker))}`);
+  root.querySelectorAll("[data-stock]").forEach(button => {
+    const stock = button.dataset.stock;
+    button.classList.toggle("active", ticker === stock);
+    setText(button, `${stock} ₵${fmt(quote(stock))}`);
+  });
+  updateTradeControls(root);
+  updateBallotPanel(root, currentBallot());
 }
+
 function resultsScreen() {
   const room=currentRoom(); const rows=state.gameState?.results||[];
   return `<main class="screen results-screen"><div class="results-hero"><div class="eyebrow"><span class="eyebrow-line"></span>${t("results")} · WORLD ${room.number}</div><h1>${state.lang==="ko"?"경기 종료":"MATCH COMPLETE"}</h1><p>${state.lang==="ko"?"서버가 최종 자산 순위를 정산했습니다.":"The server has settled final player assets."}</p></div><div class="results-summary"><div class="summary-card"><small>${t("finalHappiness")}</small><strong>${state.gameState?.happiness??0}</strong></div><div class="summary-card"><small>${t("role")}</small><strong class="mission-result">${state.role?roleLabel(state.role):"—"}</strong></div></div><section class="leaderboard panel"><div class="leaderboard-heading"><div><div class="eyebrow">${t("leaderboard")}</div><h2>WORLD ${room.number}: ${room.name}</h2></div><span>${rows.length} ${t("players")}</span></div><div class="leaderboard-table"><div class="leader-row table-head"><span>${t("rank")}</span><span>${t("player")}</span><span>${t("role")}</span><span>${t("finalAssets")}</span></div>${rows.map((row,i)=>{const total=Number(row.cash)+Object.entries(row.holdings||{}).reduce((sum,[ticker,qty])=>sum+quote(ticker)*Number(qty),0);return `<div class="leader-row ${row.is_bot ? "bot" : row.user_id === state.userId ? "you" : ""}"><span class="rank-number">${String(i+1).padStart(2,"0")}</span><span>${safe(resultPlayerName(row))}</span><span>${row.role?roleLabel(row.role):"—"}</span><b>₵${fmt(total)}</b></div>`}).join("")}</div></section><div class="result-actions"><button class="primary-button" data-action="replay"><span>${t("playNewMatch")}</span><b>↗</b></button><button class="secondary-button" data-action="home">${t("returnHome")}</button></div></main>`;
@@ -465,11 +561,29 @@ function resultsScreen() {
 function render() {
   const screens = { home: homeScreen, worlds: worldsScreen, lobby: lobbyScreen, role: roleScreen, game: gameScreen, results: resultsScreen };
   const app = document.getElementById("app");
+  const roleView = state.screen === "role" || state.screen === "results" ? state.role : "";
+  const viewKey = JSON.stringify([state.screen, state.lang, state.backendReady, !!state.backendMessage,
+    state.screen === "lobby" || state.screen === "game" || state.screen === "results" ? state.lobbyId : "", roleView]);
+
+  if (mountedViewKey !== viewKey) {
+    mountedViewKey = viewKey;
+    mountedRoster = null;
+    mountView(app, screens);
+  }
+  if (state.screen === "lobby") updateLobbyView(app);
+  if (state.screen === "game") updateGameView(app);
+  const toast = app.querySelector("[data-toast]");
+  setText(toast, state.toast);
+  toast.hidden = !state.toast;
+  tickLiveClocks();
+}
+
+function mountView(app, screens) {
   const focused = document.activeElement;
   const restoreQuantityFocus = focused?.id === "trade-quantity";
   const restoreNicknameFocus = focused?.id === "nickname";
   const nicknameSelection = restoreNicknameFocus ? [focused.selectionStart, focused.selectionEnd] : null;
-  app.innerHTML = `${topbar()}${(screens[state.screen] || homeScreen)()}<footer class="footer"><span>© MAD WORLD</span><span>${t("tagline")}</span><span>${state.backendReady ? "SUPABASE LIVE · WORLD 01" : "PREVIEW MODE"}</span></footer>${state.toast ? `<div class="toast" role="status">${safe(state.toast)}</div>` : ""}`;
+  app.innerHTML = `${topbar()}${(screens[state.screen] || homeScreen)()}<footer class="footer"><span>© MAD WORLD</span><span>${t("tagline")}</span><span>${state.backendReady ? "SUPABASE LIVE · WORLD 01" : "PREVIEW MODE"}</span></footer><div class="toast" role="status" data-toast hidden></div>`;
   app.querySelectorAll("[data-card-fallback]").forEach((image) => {
     const useOriginal = () => { image.src = image.dataset.cardFallback; };
     image.addEventListener("error", useOriginal, { once: true });
@@ -497,11 +611,9 @@ function render() {
       state.tradeQuantity = quantityInput.value;
       updateTradeControls(app);
     });
-    updateTradeControls(app);
     if (restoreQuantityFocus) quantityInput.focus({ preventScroll: true });
   }
   bindActions(app);
-  tickLiveClocks();
 }
 
 async function initBackend() {
@@ -595,25 +707,27 @@ async function syncGameState(shouldRender=true) {
   return true;
 }
 
-function tickLiveClocks(){
+function tickLiveClocks() {
   const room = rooms[0];
-  document.querySelectorAll("[data-world-clock]").forEach(el => { el.textContent = worldStatusText(); });
-  document.querySelectorAll("[data-world-occupancy]").forEach(el => { el.textContent = fmt(room.players); });
+  document.querySelectorAll("[data-world-clock]").forEach(el => setText(el, worldStatusText()));
+  document.querySelectorAll("[data-world-occupancy]").forEach(el => setText(el, fmt(room.players)));
   document.querySelectorAll("[data-world-count]").forEach(el => {
-    el.textContent = participantBreakdown(room.humanCount ?? 0, room.botCount ?? 0);
+    setText(el, participantBreakdown(room.humanCount ?? 0, room.botCount ?? 0));
   });
-  document.querySelectorAll('[data-live-timer="recruitment"]').forEach(el=>{const g=state.gameState;el.textContent=clockText(g?.status==="running"?timeLeft(g.ends_at):timeLeft(g?.recruitment_deadline));});
-  document.querySelectorAll('[data-live-timer="game"]').forEach(el=>{el.textContent=clockText(timeLeft(state.gameState?.ends_at));});
+  const game = state.gameState;
+  if (state.screen === "lobby") {
+    const running = game?.status === "running";
+    const countdown = clockText(timeLeft(running ? game.ends_at : game?.recruitment_deadline));
+    setText(document.querySelector('[data-live-timer="recruitment"]'), countdown);
+    setText(document.querySelector("[data-lobby-status]"), running ? t("matchInProgress") : `${t("recruitmentStartsIn")} ${countdown}`);
+  }
   if (state.screen === "game") {
     const ballot = currentBallot();
-    if (state.ballotKey !== ballotKey(ballot)) {
-      render();
-      return;
-    }
-    document.querySelectorAll('[data-live-timer="vote"]').forEach(el => {
-      el.textContent = ballot.phase === "counting" ? "00:00" : clockText(timeLeft(ballot.deadline));
-    });
-    if (timeLeft(state.gameState?.ends_at) === 0) updateTradeControls(document);
+    if (state.ballotKey !== ballotKey(ballot)) updateBallotPanel(document, ballot);
+    setText(document.querySelector('[data-live-timer="game"]'), clockText(timeLeft(game?.ends_at)));
+    setText(document.querySelector('[data-live-timer="vote"]'),
+      ballot.phase === "counting" ? "00:00" : clockText(timeLeft(ballot.deadline)));
+    if (timeLeft(game?.ends_at) === 0) updateTradeControls(document);
   }
 }
 function startLiveLoops() {
