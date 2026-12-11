@@ -381,3 +381,25 @@
 .music-toggle:hover { border-color: #c7ff3680; }
 .music-toggle[aria-pressed="true"] { border-color: #c7ff3659; }
 .music-toggle[aria-pressed="true"] [data-music-status] { color: var(--lime); }
+
+.market-outlook,
+.live-tally,
+.portfolio-impact {
+  margin: 8px 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: #bfcddd;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.market-outlook strong { display: block; margin: 2px 0; color: var(--lime); }
+.live-tally { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; }
+.live-tally b { color: var(--lime); }
+.market-outlook[hidden], .live-tally[hidden], .portfolio-impact[hidden], [data-vote-count][hidden] { display: none; }
+[data-vote-count] { margin-left: 4px; color: #d5e2ef; font-variant-numeric: tabular-nums; }
+.ballot-result { flex-wrap: wrap; gap: 4px 10px; }
+.ballot-result b { overflow-wrap: anywhere; }
+.portfolio-impact[data-direction="up"], .mission-result.success { color: var(--lime); }
+.portfolio-impact[data-direction="down"], .mission-result.failure { color: #ff8298; }
+.role-target { color: var(--lime); }

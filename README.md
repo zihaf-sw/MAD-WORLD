@@ -26,7 +26,7 @@ Open `http://localhost:4173`. The Vercel development server serves both the page
 
 For a new game database, apply the SQL migrations in `supabase/migrations/` in timestamp order. The main deployment uses a shared project with other apps; apply only the pending MAD WORLD migration there. Game data uses the `mad_world_*` tables and server-side RPCs. Secret roles are readable only by their owner; balances and holdings are server-validated. The user interface currently exposes WORLD 01 only. The first human starts a 30-second countdown. When it ends, server-controlled bots fill the lobby to 15 if needed and cast one rule-based vote per round. A full lobby starts immediately. At the end of a ballot, each eligible human without a vote gets one random vote. Players can change their vote until the ballot closes. The server counts each player's last saved choice only. Bots are labeled in the roster and results. The home and world selection screens show the shared recruitment clock. Refreshing a completed match restores its results, and replay enters the next available match.
 
-This is an MVP. Only the implemented single-world match loop is live; role abilities, full role-specific victory adjudication, persistent historical records, and 250-player load testing are not complete.
+This is an MVP. Only the single-world match loop is live. New matches show aggregate votes during the ballot, the final vote margin, law-specific market outlooks, and each player's own portfolio impact. Bots have roles, trade with the same starting cash as humans, and vote toward their objectives. The final screen separates asset ranks from role mission results. One-use role abilities, persistent historical records, and 250-player load testing are not complete.
 
 ## Music
 
