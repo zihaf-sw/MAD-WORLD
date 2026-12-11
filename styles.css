@@ -361,3 +361,23 @@
 .world-tile-button:disabled .tile-join-label {
   color: #aab7c8;
 }
+
+.music-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #ffffff08;
+  color: var(--text);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.music-toggle [data-music-status] { color: var(--muted); }
+.music-toggle:hover { border-color: #c7ff3680; }
+.music-toggle[aria-pressed="true"] { border-color: #c7ff3659; }
+.music-toggle[aria-pressed="true"] [data-music-status] { color: var(--lime); }

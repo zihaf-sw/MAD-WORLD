@@ -1,5 +1,19 @@
 const supabaseModule = "https://esm.sh/@supabase/supabase-js@2.120.0";
 
+// Electric City, parts 1 and 2, by Tsorthan Grove (CC0).
+const musicTracks = {
+  calm: "/public/audio/electric-city-part-1.mp3",
+  finale: "/public/audio/electric-city-part-2.mp3",
+};
+const musicPreferenceKey = "mad-world-music";
+const music = new Audio();
+music.loop = true;
+music.preload = "none";
+music.volume = 0.3;
+let musicEnabled = localStorage.getItem(musicPreferenceKey) === "on";
+let resumeMusicOnClick = false;
+let musicRequest = 0;
+
 const roles = [
   "alien",
   "ai_robot",
@@ -84,6 +98,10 @@ const bills = [
 const copy = {
   preview: ["서버 연결 중…", "CONNECTING TO SERVER"],
   language: ["언어", "Language"],
+  music: ["배경 음악", "Music"],
+  musicOn: ["켜짐", "On"],
+  musicOff: ["꺼짐", "Off"],
+  musicPlay: ["재생", "Play"],
   home: ["시작", "Home"],
   world: ["세계 선택", "Worlds"],
   demo: ["온라인 서버", "LIVE SERVER"],
@@ -171,7 +189,7 @@ const copy = {
   ballotSettling: ["투표 집계 중", "Counting votes"],
   ballotSubmitting: ["투표 제출 중…", "Submitting vote…"],
   ballotClosed: ["이 법안의 투표가 마감됐어요.", "Voting for this bill has closed."],
-  ballotAlreadySaved: ["이미 이 법안에 투표했어요.", "You already voted on this bill."],
+  changeVoteHint: ["마감 전까지 변경할 수 있어요.", "You can change it until voting closes."],
   retryConnection: ["서버 다시 연결", "Reconnect to the server"],
   stock: ["종목", "Stock"],
   perShare: ["1주 가격", "Price per share"],
@@ -211,7 +229,7 @@ const savedNickname = localStorage.getItem("mad-world-nickname");
 const state = {
   screen: "home", lang: localStorage.getItem("mad-world-lang") === "en" ? "en" : "ko",
   nickname: savedNickname === "Player_01" ? "" : savedNickname ?? "", roomId: "genesis", role: null, happiness: 50, cash: 1000000,
-  holdings: {}, tradeQuantity: "1", tradePending: false, selectedStock: "HUMN", selectedVote: null, votedRound: null, pendingVote: null, ballotKey: "",
+  holdings: {}, tradeQuantity: "1", tradePending: false, selectedStock: "HUMN", selectedVote: null, votedRound: null, voteSavedAt: 0, pendingVote: null, ballotKey: "",
   lobbyId: null, worldStatus: null, worldStatusPending: false, joining: false, connecting: false, backendReady: false, backendMessage: "",
   userId: null, playerRoster: [], lobbyChannel: null,
   gameState: null, gameSyncError: null, market: {}, liveTimer: null, syncTimer: null, serverOffsetMs: 0,
@@ -284,8 +302,60 @@ function updateTradeControls(root) {
   if (sell.disabled === order.sell) sell.disabled = !order.sell;
 }
 
+function currentMusicTrack() {
+  const game = state.gameState;
+  const remaining = state.screen === "game" && game?.status === "running" ? timeLeft(game.ends_at) : null;
+  return remaining > 0 && remaining <= 30 ? musicTracks.finale : musicTracks.calm;
+}
+
+function musicStatus() {
+  if (!music.paused) return t("musicOn");
+  if (resumeMusicOnClick) return t("musicPlay");
+  return t("musicOff");
+}
+
+function updateMusicButton() {
+  const button = document.querySelector('[data-action="music"]');
+  if (!button) return;
+  button.setAttribute("aria-pressed", String(!music.paused));
+  setText(button.querySelector("[data-music-status]"), musicStatus());
+}
+
+function syncMusic(fromGesture = false) {
+  if (!musicEnabled || (resumeMusicOnClick && !fromGesture)) return;
+  const track = currentMusicTrack();
+  if (!fromGesture && music.getAttribute("src") === track) return;
+
+  resumeMusicOnClick = false;
+  const request = ++musicRequest;
+  if (music.getAttribute("src") !== track) music.src = track;
+
+  void music.play().catch(error => {
+    if (request !== musicRequest || !musicEnabled || error.name === "AbortError") return;
+    resumeMusicOnClick = error.name === "NotAllowedError";
+    updateMusicButton();
+  });
+}
+
+function toggleMusic() {
+  if (music.paused) {
+    musicEnabled = true;
+    localStorage.setItem(musicPreferenceKey, "on");
+    syncMusic(true);
+  } else {
+    musicEnabled = false;
+    resumeMusicOnClick = false;
+    ++musicRequest;
+    localStorage.setItem(musicPreferenceKey, "off");
+    music.pause();
+  }
+  updateMusicButton();
+}
+
 function topbar() {
-  return `<header class="topbar"><a href="#" class="brand" data-action="home"><span class="brand-mark"><i></i><i></i></span><span>MAD <b>WORLD</b></span></a><div class="topbar-right"><span class="preview-badge"><i class="pulse-dot"></i>${state.backendReady?(state.lang==="ko"?"WORLD 01 접속 중":"WORLD 01 LIVE"):state.backendMessage?(state.lang==="ko"?"서버 연결 오류":"SERVER OFFLINE"):t("preview")}</span><nav class="main-nav"><button data-action="home">${t("home")}</button><button data-action="worlds">${t("world")}</button></nav><div class="language-switch" role="group" aria-label="${t("language")}"><button class="language-button ${state.lang === "ko" ? "is-active" : ""}" data-action="language" data-lang="ko" aria-pressed="${state.lang === "ko"}">한국어</button><button class="language-button ${state.lang === "en" ? "is-active" : ""}" data-action="language" data-lang="en" aria-pressed="${state.lang === "en"}">EN</button></div></div></header>`;
+  const musicButton = `<button type="button" class="music-toggle" data-action="music" aria-label="${t("music")}"
+    aria-pressed="${!music.paused}">${t("music")} <span data-music-status>${musicStatus()}</span></button>`;
+  return `<header class="topbar"><a href="#" class="brand" data-action="home"><span class="brand-mark"><i></i><i></i></span><span>MAD <b>WORLD</b></span></a><div class="topbar-right"><span class="preview-badge"><i class="pulse-dot"></i>${state.backendReady?(state.lang==="ko"?"WORLD 01 접속 중":"WORLD 01 LIVE"):state.backendMessage?(state.lang==="ko"?"서버 연결 오류":"SERVER OFFLINE"):t("preview")}</span><nav class="main-nav"><button data-action="home">${t("home")}</button><button data-action="worlds">${t("world")}</button></nav>${musicButton}<div class="language-switch" role="group" aria-label="${t("language")}"><button class="language-button ${state.lang === "ko" ? "is-active" : ""}" data-action="language" data-lang="ko" aria-pressed="${state.lang === "ko"}">한국어</button><button class="language-button ${state.lang === "en" ? "is-active" : ""}" data-action="language" data-lang="en" aria-pressed="${state.lang === "en"}">EN</button></div></div></header>`;
 }
 
 function homeScreen() {
@@ -486,7 +556,7 @@ function ballotPanel() {
     </div>
     <div class="predicted-row"><span>${state.lang === "ko" ? "직전 투표 결과" : "Previous vote"}</span><b data-ballot-result></b></div>
     <div class="vote-options" hidden>${["pass", "compromise", "reject"].map((vote, index) => `
-      <button class="vote-option ${vote}" data-action="vote" data-vote="${vote}" disabled>
+      <button class="vote-option ${vote}" data-action="vote" data-vote="${vote}" aria-pressed="false" disabled>
         <span>${["✓", "↔", "×"][index]}</span>${t(vote)}
       </button>`).join("")}</div>
     <div class="bill-footer" hidden><span data-ballot-feedback></span></div>
@@ -518,11 +588,15 @@ function updateBallotPanel(root, ballot) {
   root.querySelector(".bill-footer").hidden = !bill;
   for (const button of root.querySelectorAll("[data-vote]")) {
     button.dataset.round = ballot.round ?? "";
-    button.disabled = !voting || pending || !!selected;
-    button.classList.toggle("selected", selected === button.dataset.vote);
+    const chosen = selected === button.dataset.vote;
+    button.disabled = !voting || pending;
+    button.classList.toggle("selected", chosen);
+    button.setAttribute("aria-pressed", String(chosen));
   }
   setText(root.querySelector("[data-ballot-feedback]"),
-    pending ? t("ballotSubmitting") : selected ? `${t("voteSelected")}: ${t(selected)}` : voting ? t("voteHint") : t("ballotSettling"));
+    pending ? t("ballotSubmitting") : selected
+      ? `${t("voteSelected")}: ${t(selected)}${voting ? " · " + t("changeVoteHint") : ""}`
+      : voting ? t("voteHint") : t("ballotSettling"));
 }
 
 function tradePanel() {
@@ -843,7 +917,8 @@ async function syncGameState(shouldRender=true) {
   state.holdings = data.holdings ?? {};
   state.market = data.market ?? {};
   const serverRound = data.round_number + 1;
-  if (data.my_vote && (state.votedRound === null || serverRound >= state.votedRound)) {
+  if (data.my_vote && state.pendingVote?.round !== serverRound && requestedAt >= state.voteSavedAt
+      && (state.votedRound === null || serverRound >= state.votedRound)) {
     state.votedRound = serverRound;
     state.selectedVote = data.my_vote;
   }
@@ -861,6 +936,7 @@ async function syncGameState(shouldRender=true) {
 }
 
 function tickLiveClocks() {
+  syncMusic();
   const room = rooms[0];
   document.querySelectorAll("[data-world-clock]").forEach(el => setText(el, worldStatusText()));
   document.querySelectorAll("[data-world-occupancy]").forEach(el => setText(el, fmt(room.players)));
@@ -962,6 +1038,7 @@ async function joinRoom(serverSlug) {
     state.tradeQuantity = "1";
     state.selectedVote = null;
     state.votedRound = null;
+    state.voteSavedAt = 0;
     state.pendingVote = null;
     state.gameState = null;
     state.playerRoster = [];
@@ -1002,7 +1079,8 @@ async function drawRole() {
 
 async function submitVote(choice, round) {
   const ballot = currentBallot();
-  if (ballot.phase !== "open" || round !== ballot.round || state.votedRound === round || state.pendingVote?.round === round) return;
+  if (ballot.phase !== "open" || round !== ballot.round || state.pendingVote?.round === round) return;
+  if (state.votedRound === round && state.selectedVote === choice) return;
 
   const pending = { lobbyId: state.lobbyId, round };
   state.pendingVote = pending;
@@ -1017,13 +1095,13 @@ async function submitVote(choice, round) {
   if (error) {
     const messages = {
       "Voting is closed for this bill": t("ballotClosed"),
-      "Vote already submitted": t("ballotAlreadySaved"),
     };
     flash(messages[error.message] ?? error.message);
   } else {
     if (state.votedRound === null || round >= state.votedRound) {
       state.votedRound = round;
       state.selectedVote = choice;
+      state.voteSavedAt = Date.now();
     }
     render();
   }
@@ -1073,6 +1151,8 @@ function bindActions(root) {
   root.querySelectorAll("[data-action]").forEach((button) => button.addEventListener("click", (event) => {
     const el = event.currentTarget;
     const action = el.dataset.action;
+    if (action === "music") { toggleMusic(); return; }
+    if (resumeMusicOnClick && event.isTrusted) syncMusic(true);
     if (action === "language") { state.lang = el.dataset.lang; localStorage.setItem("mad-world-lang", state.lang); render(); return; }
     if (action === "home") {
       event.preventDefault();
@@ -1116,6 +1196,10 @@ function bindActions(root) {
     if (action === "results") { if(state.gameState?.status==="finished"){state.screen="results";render();} return; }
   }));
 }
+
+music.addEventListener("play", updateMusicButton);
+music.addEventListener("pause", updateMusicButton);
+music.addEventListener("error", updateMusicButton);
 
 document.addEventListener("visibilitychange", () => { void syncPresence(); });
 window.addEventListener("pagehide", () => { pageLeaving = true; void syncPresence(); });
