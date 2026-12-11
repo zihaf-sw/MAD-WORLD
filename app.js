@@ -153,6 +153,8 @@ const copy = {
   ballotClosed: ["이 법안의 투표가 마감됐어요.", "Voting for this bill has closed."],
   ballotAlreadySaved: ["이미 이 법안에 투표했어요.", "You already voted on this bill."],
   retryConnection: ["서버 다시 연결", "Reconnect to the server"],
+  stock: ["종목", "Stock"],
+  perShare: ["1주 가격", "Price per share"],
   cash: ["현금", "CASH"],
   trade: ["주식 거래", "TRADE STOCK"],
   buy: ["매수", "BUY"],
@@ -370,13 +372,91 @@ function ballotPanel(ballot) {
   </div>`;
 }
 
+function tradePanel() {
+  const ticker = state.selectedStock;
+  return `<section class="trade-panel panel" aria-labelledby="trade-title">
+    <div class="trade-heading">
+      <h2 id="trade-title">${t("trade")}</h2>
+      <span>${t("cash")} <strong>₵${fmt(state.cash)}</strong></span>
+    </div>
+    <div class="order-fields">
+      <label for="trade-stock">${t("stock")}
+        <select id="trade-stock">
+          ${stocks.map(stock => `<option value="${stock.ticker}" ${stock.ticker === ticker ? "selected" : ""}>
+            ${stock.ticker} · ${state.lang === "ko" ? stock.nameKo : stock.nameEn}
+          </option>`).join("")}
+        </select>
+      </label>
+      <label for="trade-quantity">${t("quantity")}
+        <input id="trade-quantity" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${safe(state.tradeQuantity)}" />
+      </label>
+    </div>
+    <dl class="order-prices">
+      <div><dt>${t("perShare")}</dt><dd>₵${fmt(quote(ticker))}</dd></div>
+      <div><dt>${t("orderTotal")}</dt><dd data-order-total></dd></div>
+    </dl>
+    <div class="order-holdings">
+      <span data-trade-hint></span>
+      <span>${t("owned")} ${fmt(ownedShares(ticker))}</span>
+    </div>
+    <div class="trade-buttons">
+      <button data-action="trade" data-side="buy" disabled>${t("buy")}</button>
+      <button data-action="trade" data-side="sell" disabled>${t("sell")}</button>
+    </div>
+  </section>`;
+}
+
+function happinessPanel() {
+  const percentage = Math.max(0, Math.min(100, (state.happiness + 150) / 3));
+  return `<section class="happiness-panel panel">
+    <div class="panel-title">${t("happiness")}</div>
+    <div class="happiness-gauge" role="meter" aria-label="${t("happiness")}" aria-valuemin="-150" aria-valuemax="150" aria-valuenow="${state.happiness}">
+      <div class="gauge-arc" style="--gauge-fill:${percentage * 0.75}%"></div>
+      <div class="gauge-center"><strong>${state.happiness}</strong><small> / 150</small></div>
+    </div>
+    <div class="mood-block"><span class="mood-label"><i class="pulse-dot"></i>${t("happinessMood")}</span>
+      <p>${state.lang === "ko" ? "행복도는 법안 투표 결과에 따라 변합니다." : "Happiness changes when each bill is settled."}</p>
+    </div>
+  </section>`;
+}
+
+function marketPanel() {
+  return `<section class="market-panel panel">
+    <div class="market-heading"><div class="panel-title">${t("market")} <i class="live-chip">LIVE</i></div></div>
+    <div class="stock-ticker">${stocks.map(stock => `
+      <button data-action="select-stock" data-stock="${stock.ticker}" class="${state.selectedStock === stock.ticker ? "active" : ""}">
+        ${stock.ticker} ₵${fmt(quote(stock.ticker))}
+      </button>`).join("")}
+    </div>
+  </section>`;
+}
+
 function gameScreen() {
   const room = currentRoom();
   const game = state.gameState;
-  const ballot = currentBallot();
-  const percentage = Math.max(0, Math.min(100, (state.happiness + 150) / 3));
-  const selected = stocks.find(stock => stock.ticker === state.selectedStock) ?? stocks[0];
-  return `<main class="screen game-screen"><div class="game-topline"><span><i class="pulse-dot"></i> WORLD ${room.number}: ${room.name}</span><span>${participantBreakdown(game?.human_count ?? 0, game?.bot_count ?? 0)}</span><span class="mono" data-live-timer="game">${clockText(timeLeft(game?.ends_at))}</span></div><div class="game-layout"><aside class="happiness-panel panel"><div class="panel-title">${t("happiness")} <span>ⓘ</span></div><div class="happiness-gauge" role="meter" aria-label="${t("happiness")}" aria-valuemin="-150" aria-valuemax="150" aria-valuenow="${state.happiness}"><div class="gauge-arc" style="--gauge-fill:${percentage * 0.75}%"></div><div class="gauge-center"><strong>${state.happiness}</strong><small> / 150</small></div></div><div class="mood-block"><span class="mood-label"><i class="pulse-dot"></i>${t("happinessMood")}</span><strong>${state.lang==="ko"?"실시간 세계 상태":"LIVE WORLD STATE"}</strong><p>${state.lang==="ko"?"행복도는 법안 투표 결과에 따라 변합니다.":"Happiness changes when each bill is settled."}</p></div></aside><section class="center-column">${ballotPanel(ballot)}<div class="market-panel panel"><div class="market-heading"><div class="panel-title">▮ ${t("market")} <i class="live-chip">LIVE</i></div><div class="chart-range">${state.lang==="ko"?"실시간 시세":"LIVE PRICES"}</div></div><div class="stock-ticker">${stocks.map((stock)=>`<button data-action="select-stock" data-stock="${stock.ticker}" class="${state.selectedStock===stock.ticker?"active":""}">${stock.ticker} ₵${fmt(quote(stock.ticker))}</button>`).join("")}</div></div></section><aside class="right-column"><div class="assets-panel panel"><div class="panel-title">${t("assets")}</div><small>${t("portfolio")}</small><strong class="asset-value">₵${fmt(assetValue())}</strong><div class="asset-up">${t("cash")}: ₵${fmt(state.cash)}</div><div class="trade-divider"></div><div class="panel-title trade-title">${t("trade")}</div><div class="trade-selected"><b>${selected.ticker}</b><span>${state.lang==="ko"?selected.nameKo:selected.nameEn}</span></div><div class="stock-price">₵${fmt(quote(selected.ticker))}</div><div class="share-quantity"><label for="trade-quantity">${t("quantity")}</label><input id="trade-quantity" type="number" min="1" max="10000" step="1" inputmode="numeric" value="${safe(state.tradeQuantity)}" /><span>${t("owned")} ${fmt(ownedShares(selected.ticker))}</span></div><div class="trade-order-total"><span>${t("orderTotal")}</span><b data-order-total></b></div><p class="trade-hint" data-trade-hint></p><div class="trade-buttons"><button data-action="trade" data-side="buy" disabled>${t("buy")}</button><button data-action="trade" data-side="sell" disabled>${t("sell")}</button></div></div><div class="role-mini panel"><span class="lock-icon">⌑</span><div><small>${t("special")}</small><b>${state.role?roleLabel(state.role):"—"}</b></div></div></aside></div><div class="breaking-news"><span>${t("news")}</span><b>${game?.last_result?`${state.lang==="ko"?"법안":"Bill"} #${game.last_result.round}: ${t(game.last_result.choice)} · ${state.lang==="ko"?"행복도":"Happiness"} ${game.last_result.happiness_change>0?"+":""}${game.last_result.happiness_change}`:(state.lang==="ko"?"첫 투표 결과를 기다리는 중":"Waiting for the first bill to settle")}</b></div><p class="demo-notice">ⓘ ${state.lang==="ko"?"서버에서 투표·주가·자산을 검증합니다.":"Votes, prices and assets are validated by the server."}</p></main>`;
+  const last = game?.last_result;
+  const news = last
+    ? `${state.lang === "ko" ? "법안" : "Bill"} #${last.round}: ${t(last.choice)} · ${t("happiness")} ${last.happiness_change > 0 ? "+" : ""}${last.happiness_change}`
+    : state.lang === "ko" ? "첫 투표 결과를 기다리는 중" : "Waiting for the first bill to settle";
+
+  return `<main class="screen game-screen">
+    <div class="game-topline">
+      <span><i class="pulse-dot"></i> WORLD ${room.number}: ${room.name}</span>
+      <span>${participantBreakdown(game?.human_count ?? 0, game?.bot_count ?? 0)}</span>
+      <span class="mono" data-live-timer="game">${clockText(timeLeft(game?.ends_at))}</span>
+    </div>
+    <div class="game-layout">
+      ${tradePanel()}
+      ${ballotPanel(currentBallot())}
+      ${happinessPanel()}
+      ${marketPanel()}
+      <aside class="portfolio-panel panel">
+        <div><small>${t("portfolio")}</small><strong class="asset-value">₵${fmt(assetValue())}</strong></div>
+        <div><small>${t("role")}</small><b>${state.role ? roleLabel(state.role) : "—"}</b></div>
+      </aside>
+    </div>
+    <div class="breaking-news"><span>${t("news")}</span><b>${safe(news)}</b></div>
+  </main>`;
 }
 function resultsScreen() {
   const room=currentRoom(); const rows=state.gameState?.results||[];
@@ -402,6 +482,14 @@ function render() {
       nicknameInput.focus({ preventScroll: true });
       nicknameInput.setSelectionRange(...nicknameSelection);
     }
+  }
+  const stockInput = app.querySelector("#trade-stock");
+  if (stockInput) {
+    stockInput.addEventListener("change", () => {
+      state.selectedStock = stockInput.value;
+      render();
+    });
+    if (focused?.id === "trade-stock") stockInput.focus({ preventScroll: true });
   }
   const quantityInput = app.querySelector("#trade-quantity");
   if (quantityInput) {

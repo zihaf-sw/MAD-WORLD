@@ -162,3 +162,103 @@
   min-height: 37px;
   gap: 8px;
 }
+
+.game-layout {
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.6fr) minmax(250px, 1fr);
+  grid-template-areas: "happiness ballot order" "portfolio market order";
+  grid-template-rows: auto 1fr;
+  align-items: start;
+}
+
+.game-layout > .happiness-panel { grid-area: happiness; }
+.game-layout > .bill-panel { grid-area: ballot; }
+.game-layout > .market-panel { grid-area: market; }
+.game-layout > .trade-panel { grid-area: order; }
+.game-layout > .portfolio-panel { grid-area: portfolio; }
+
+.trade-heading,
+.order-holdings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.trade-heading h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.trade-heading span,
+.order-holdings,
+.order-fields label,
+.order-prices dt,
+.portfolio-panel small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.trade-heading strong,
+.order-prices dd { color: #eef3fa; }
+
+.order-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 80px;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.order-fields select,
+.order-fields input {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #182436;
+  color: #eef3fa;
+  font: 16px var(--sans);
+  color-scheme: dark;
+}
+
+.order-prices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin: 12px 0 8px;
+}
+
+.order-prices dd {
+  margin: 4px 0 0;
+  font: 15px var(--mono);
+}
+
+.trade-panel .trade-buttons button {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.portfolio-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.portfolio-panel small { display: block; }
+.portfolio-panel b { font-size: 13px; }
+
+@media (max-width: 1050px) {
+  .game-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(250px, .85fr);
+    grid-template-areas: "ballot order" "market order" "happiness portfolio";
+  }
+}
+
+@media (max-width: 700px) {
+  .game-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "order" "ballot" "market" "happiness" "portfolio";
+  }
+}
