@@ -96,18 +96,22 @@ const copy = {
   nicknamePlaceholder: ["예: 월가의 유령", "e.g. Ghost of Wall Street"],
   chooseWorld: ["세계 입장", "CHOOSE YOUR WORLD"],
   playersOnline: ["참가 현황", "PARTICIPANTS"],
-  humanPlayers: ["실제 플레이어", "Human players"],
+  humanPlayers: ["접속 중인 사람", "Players online"],
   botPlayers: ["봇", "Bots"],
   worldChecking: ["서버 상태 확인 중", "Checking world status"],
   worldEmpty: ["첫 참가자 대기 중", "Waiting for the first player"],
   worldRecruiting: ["모집 종료까지", "Recruitment ends in"],
   worldStarting: ["경기 시작 중", "Starting match"],
   worldRunning: ["경기 종료까지", "Match ends in"],
+  matchLocked: ["진행 중 · 새 참가 불가", "In progress · Joining closed"],
+  resumeMatch: ["이 경기 재접속", "Reconnect to match"],
+  joinMatch: ["입장", "Join"],
+  matchCancelled: ["모집 중인 참가자가 없어 경기가 시작되지 않았어요.", "Recruitment ended with no active players."],
   playNewMatch: ["다시 플레이", "PLAY AGAIN"],
   botRecruitment: ["30초 후 부족한 자리는 봇으로 채워 15명으로 시작합니다.", "After 30 seconds, bots fill any open spots needed to reach 15."],
   start: ["게임 시작하기", "Enter MAD WORLD"],
   selectWorldTitle: ["어느 세계에 들어갈까요?", "Choose your world."],
-  selectWorldSub: ["WORLD 01 서버가 열려 있습니다. 입장하면 30초 모집 타이머가 시작됩니다.", "WORLD 01 is open. Join to start its 30-second recruitment timer."],
+  selectWorldSub: ["모집 중인 경기에 참가할 수 있어요.", "You can join while a match is recruiting."],
   players: ["플레이어", "players"],
   join: ["입장", "JOIN"],
   occupancy: ["현재 인원", "OCCUPANCY"],
@@ -216,6 +220,11 @@ const state = {
 let supabase = null;
 let mountedViewKey = "";
 let mountedRoster = null;
+const browserTabId = crypto.randomUUID();
+let presenceInFlight = false;
+let presenceQueued = false;
+let pageLeaving = false;
+let reportedPresence = null;
 
 const t = (key) => copy[key]?.[state.lang === "ko" ? 0 : 1] ?? key;
 const fmt = (value) => new Intl.NumberFormat(state.lang === "ko" ? "ko-KR" : "en-US").format(Math.round(value));
@@ -322,9 +331,20 @@ async function refreshWorldStatus() {
   }
 }
 
+function updateWorldEntry() {
+  const button = document.querySelector('[data-action="join-room"]');
+  if (!button) return;
+  const running = state.worldStatus?.status === "running";
+  const locked = running && !state.worldStatus.can_resume;
+  button.disabled = locked || state.joining;
+  const label = t(locked ? "matchLocked" : running ? "resumeMatch" : "joinMatch");
+  setText(button.querySelector("[data-join-label]"), label);
+  button.setAttribute("aria-label", `${rooms[0].name} · ${label}`);
+}
+
 function worldsScreen() {
   const room = rooms[0];
-  return `<main class="screen sub-screen"><div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span>${t("chooseWorld")}</div><h1>${t("selectWorldTitle")}</h1><p>${t("selectWorldSub")}</p></div><div class="world-grid"><article class="world-tile tone-lime selected"><button class="world-tile-button" data-action="join-room" data-room="${room.id}" aria-label="${room.name} ${t("join")}"><span class="tile-top"><span>WORLD 01</span><span class="tile-signal"><i class="pulse-dot"></i> <span data-world-clock>${worldStatusText()}</span></span></span><span class="tile-name">${room.name}</span><span class="tile-note">${room.note}</span><span class="tile-bottom"><span><small>${t("occupancy")}</small><b><span data-world-occupancy>${room.players}</span><i> / ${room.capacity ?? 50}</i></b><small data-world-count>${participantBreakdown(room.humanCount ?? 0, room.botCount ?? 0)}</small></span><span class="tile-arrow">↗</span></span></button></article></div><button class="text-button" data-action="home">← ${t("back")}</button></main>`;
+  return `<main class="screen sub-screen"><div class="section-heading"><div class="eyebrow"><span class="eyebrow-line"></span>${t("chooseWorld")}</div><h1>${t("selectWorldTitle")}</h1><p>${t("selectWorldSub")}</p></div><div class="world-grid"><article class="world-tile tone-lime selected"><button class="world-tile-button" data-action="join-room" data-room="${room.id}" aria-label="${room.name} ${t("join")}"><span class="tile-top"><span>WORLD 01</span><span class="tile-signal"><i class="pulse-dot"></i> <span data-world-clock>${worldStatusText()}</span></span></span><span class="tile-name">${room.name}</span><span class="tile-note">${room.note}</span><span class="tile-bottom"><span><small>${t("occupancy")}</small><b><span data-world-occupancy>${room.players}</span><i> / ${room.capacity ?? 50}</i></b><small data-world-count>${participantBreakdown(room.humanCount ?? 0, room.botCount ?? 0)}</small></span><span class="tile-join-label" data-join-label></span></span></button></article></div><button class="text-button" data-action="home">← ${t("back")}</button></main>`;
 }
 function seatLabel(number) {
   return number == null ? "" : String(number).padStart(2, "0");
@@ -657,6 +677,7 @@ function render() {
   setText(toast, state.toast);
   toast.hidden = !state.toast;
   tickLiveClocks();
+  void syncPresence();
 }
 
 function mountView(app, screens) {
@@ -729,10 +750,7 @@ async function initBackend() {
           await refreshRoster();
           subscribeLobby();
         }
-      } else if (state.gameSyncError?.message === "Join the world first") {
-        state.lobbyId = null;
-        localStorage.removeItem("mad-world-lobby");
-      } else {
+      } else if (state.lobbyId) {
         state.screen = "lobby";
         subscribeLobby();
       }
@@ -754,6 +772,51 @@ async function restoreRole(lobbyId) {
   if (!error && data?.role_id && state.lobbyId === lobbyId) state.role = data.role_id;
 }
 
+function visibleMatchView() {
+  if (pageLeaving || document.visibilityState !== "visible" || !state.lobbyId
+      || state.gameState?.status === "finished") return null;
+  if (state.screen === "game") return "playing";
+  if (state.screen === "lobby" || state.screen === "role") return "ready";
+  return null;
+}
+
+async function syncPresence() {
+  if (!supabase || !state.backendReady) return;
+  const view = visibleMatchView();
+  const lobbyId = view ? state.lobbyId : null;
+  if (presenceInFlight) {
+    presenceQueued = true;
+    return;
+  }
+  if (!lobbyId && !reportedPresence) return;
+  if (reportedPresence?.lobbyId === lobbyId && reportedPresence.view === view
+      && Date.now() - reportedPresence.sentAt < 5000) return;
+
+  presenceInFlight = true;
+  try {
+    if (reportedPresence && reportedPresence.lobbyId !== lobbyId) {
+      const previous = reportedPresence;
+      const { error } = await supabase.rpc("mad_world_set_presence", {
+        p_lobby_id: previous.lobbyId, p_tab_id: browserTabId, p_view: "left",
+      });
+      if (error) return;
+      reportedPresence = null;
+    }
+    if (lobbyId && lobbyId === state.lobbyId && visibleMatchView() === view) {
+      const { data, error } = await supabase.rpc("mad_world_set_presence", {
+        p_lobby_id: lobbyId, p_tab_id: browserTabId, p_view: view,
+      });
+      if (!error && data) reportedPresence = { lobbyId, view, sentAt: Date.now() };
+    }
+  } finally {
+    presenceInFlight = false;
+    if (presenceQueued) {
+      presenceQueued = false;
+      void syncPresence();
+    }
+  }
+}
+
 async function syncGameState(shouldRender=true) {
   if(!supabase||!state.backendReady||!state.lobbyId)return false;
   const lobbyId = state.lobbyId;
@@ -761,6 +824,15 @@ async function syncGameState(shouldRender=true) {
   const { data, error } = await supabase.rpc("mad_world_get_game_state", { p_lobby_id: lobbyId });
   if (lobbyId !== state.lobbyId) return false;
   state.gameSyncError = error;
+  if (error?.message === "Match already in progress" || error?.message === "Join the world first" || data?.cancelled) {
+    resetLobby();
+    state.screen = "worlds";
+    if (data?.cancelled) flash(t("matchCancelled"));
+    else if (error?.message === "Match already in progress") flash(t("matchLocked"));
+    else render();
+    void refreshWorldStatus();
+    return false;
+  }
   if (error || !data) return false;
   const previous = state.gameState;
   if (previous && data.server_now < previous.server_now) return true;
@@ -795,6 +867,7 @@ function tickLiveClocks() {
   document.querySelectorAll("[data-world-count]").forEach(el => {
     setText(el, participantBreakdown(room.humanCount ?? 0, room.botCount ?? 0));
   });
+  if (state.screen === "worlds") updateWorldEntry();
   const game = state.gameState;
   if (state.screen === "lobby") {
     const running = game?.status === "running";
@@ -817,6 +890,7 @@ function startLiveLoops() {
   clearInterval(state.syncTimer);
   state.liveTimer = setInterval(tickLiveClocks, 250);
   state.syncTimer = setInterval(async () => {
+    await syncPresence();
     if (state.lobbyId && state.gameState?.status !== "finished") {
       await syncGameState(true);
       if (state.screen === "lobby") await refreshRoster();
@@ -841,7 +915,10 @@ function subscribeLobby() {
 }
 
 function dismissFinishedMatch() {
-  if (state.gameState?.status !== "finished") return;
+  if (state.gameState?.status === "finished") resetLobby();
+}
+
+function resetLobby() {
   unsubscribeLobby();
   state.lobbyId = null;
   state.gameState = null;
@@ -858,11 +935,21 @@ async function joinRoom(serverSlug) {
   }
   if (state.joining) return;
   state.joining = true;
+  updateWorldEntry();
   const nicknameInput = document.getElementById("nickname");
   if (nicknameInput) state.nickname = nicknameInput.value.trim();
-  const { data, error } = await supabase.rpc("mad_world_join", { p_server_slug: serverSlug, p_nickname: state.nickname });
+  const { data, error } = await supabase.rpc("mad_world_join_session", {
+    p_server_slug: serverSlug, p_nickname: state.nickname, p_tab_id: browserTabId,
+  });
   state.joining = false;
-  if (error) { flash(error.message); return; }
+  updateWorldEntry();
+  if (error) {
+    if (error.message === "Match already in progress") {
+      flash(t("matchLocked"));
+      void refreshWorldStatus();
+    } else flash(error.message);
+    return;
+  }
   const joined = Array.isArray(data) ? data[0] : data;
   if (!joined?.lobby_id) { flash(state.lang === "ko" ? "경기 정보를 불러오지 못했습니다." : "Could not load the match."); return; }
   unsubscribeLobby();
@@ -885,8 +972,10 @@ async function joinRoom(serverSlug) {
   state.screen = "lobby";
   render();
   await syncGameState(false);
+  if (state.lobbyId !== joined.lobby_id) return;
   await restoreRole(joined.lobby_id);
-  await refreshRoster();
+  if (state.screen === "lobby" && state.role && canEnterMatch(state.gameState)) state.screen = "game";
+  else await refreshRoster();
   subscribeLobby();
   render();
 }
@@ -1028,5 +1117,8 @@ function bindActions(root) {
   }));
 }
 
+document.addEventListener("visibilitychange", () => { void syncPresence(); });
+window.addEventListener("pagehide", () => { pageLeaving = true; void syncPresence(); });
+window.addEventListener("pageshow", () => { pageLeaving = false; void syncPresence(); });
 render();
 void initBackend();

@@ -5,10 +5,10 @@ A Korean/English multiplayer game MVP deployed on Vercel with Supabase Auth, Pos
 ## Play flow
 
 - Join with an optional nickname using an anonymous Supabase Auth session.
-- See the real lobby roster and server count. A 30-second recruitment countdown starts with the first player and stays visible while viewing the role card.
+- See active players in the lobby and match. Idle or closed tabs stop counting when their presence expires; multiple tabs count as one player. A 30-second recruitment countdown starts with the first player and stays visible while viewing the role card.
 - Reveal a per-player secret role. The role is stored server-side and is restored on reconnect.
 - Play a ten-minute match with 46 bills. New matches start with 30 seconds to trade before the first bill. Each bill has a 10-second ballot and a 2-second settlement period. Vote windows, round settlement, happiness, stock prices, and cash/share trading are validated by Postgres functions.
-- Reconnect to the same lobby and see the server's elapsed time and game state.
+- Reconnect to a match you joined before it started. Once a match starts, other players wait for the next lobby.
 
 The frontend is responsive and supports Korean and English. Card art is stored as individual WebP files with PNG fallbacks in `public/cards/`. The landing page features the General Investor.
 

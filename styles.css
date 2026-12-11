@@ -347,3 +347,17 @@
 .trade-price-change[hidden] { display: none; }
 .trade-price-change[data-direction="up"] { color: var(--lime); }
 .trade-price-change[data-direction="down"] { color: #ff9acd; }
+
+.tile-join-label {
+  color: var(--lime);
+  font-size: 11px;
+  text-align: right;
+}
+
+.world-tile-button:disabled {
+  cursor: default;
+}
+
+.world-tile-button:disabled .tile-join-label {
+  color: #aab7c8;
+}
