@@ -16,6 +16,9 @@ let musicRequest = 0;
 let liveTally = null;
 let tallyRequest = null;
 let nextTallyAt = 0;
+let abilityRequest = null;
+const chat = { lobbyId: null, open: false, messages: [], seen: 0, rendered: null,
+  nextFetch: 0, fetching: false, sending: false, draft: "" };
 
 const roles = [
   "alien",
@@ -179,6 +182,24 @@ const copy = {
   missionPassed: ["미션 성공", "Mission complete"],
   missionFailed: ["미션 실패", "Mission failed"],
   secretTarget: ["비밀 목표", "Secret target"],
+  happinessOutlook: ["행복도 예상", "Happiness outlook"],
+  abilityTitle: ["내 특수 능력", "My special ability"],
+  abilityUse: ["능력 사용", "Use ability"],
+  abilityUsed: ["사용 완료", "Used"],
+  abilityNews: ["특수 능력 발동", "An ability was used"],
+  abilityOnce: ["경기당 한 번 사용할 수 있어요.", "Use once per match."],
+  abilityNext: ["다음 경기부터 사용할 수 있어요.", "Abilities unlock in the next match."],
+  abilityNone: ["일반 투자자에게는 별도 특수 능력이 없어요.", "General Investors have no special ability."],
+  abilityDraw: ["비밀 직업을 확인하면 능력을 볼 수 있어요.", "Reveal your role to see its ability."],
+  abilityNoEffect: ["지금은 행복도를 더 조정할 수 없어요. 능력은 남아 있어요.", "No change is possible right now. Your ability is still available."],
+  abilityNoIntel: ["남은 법안에는 목표 종목의 악재가 없어요. 능력은 소모되지 않았어요.", "No adverse vote remains for your target. Your ability was not consumed."],
+  abilityTargets: ["현재", "Current"],
+  privateIntel: ["비밀 악재 정보", "Private warning"],
+  chatTitle: ["법안 토론", "Debate"],
+  chatEmpty: ["아직 메시지가 없어요.", "No messages yet."],
+  chatPlaceholder: ["어느 쪽이 유리해 보여요?", "Which side looks better?"],
+  chatSend: ["보내기", "Send"],
+  chatWait: ["잠깐 기다렸다가 보내 주세요.", "Wait a moment before sending another message."],
   confirmVote: ["투표 제출", "SUBMIT VOTE"],
   nextBill: ["다음 법안", "NEXT BILL"],
   billResult: ["시연 결과가 반영됐어요.", "Demo result applied."],
@@ -572,6 +593,7 @@ function ballotPanel() {
     </div>
     <div class="market-outlook" data-market-outlook hidden>
       <span data-outlook-title></span><strong data-outlook-stock></strong><div data-outlook-directions></div>
+      <div data-happiness-outlook hidden></div>
     </div>
     <div class="predicted-row ballot-result">
       <span>${state.lang === "ko" ? "직전 투표 결과" : "Previous vote"}</span><b data-ballot-result></b>
@@ -619,8 +641,13 @@ function updateOutlook(root, ballot) {
     ? `${t("nextBillOutlook")} #${round} · ${state.lang === "ko" ? bills[round-1].titleKo : bills[round-1].titleEn}`
     : t("marketOutlook"));
   setText(root.querySelector("[data-outlook-stock]"), `${outlook.ticker} · ${stockName(outlook.ticker)}`);
+  const direction = value => value > 0 ? "↑" : value < 0 ? "↓" : "→";
   setText(root.querySelector("[data-outlook-directions]"), ballotChoices.map(choice =>
-    `${t(choice)} ${outlook[choice] > 0 ? "↑" : outlook[choice] < 0 ? "↓" : "→"}`).join(" · "));
+    `${t(choice)} ${direction(outlook[choice])}`).join(" · "));
+  const happiness = root.querySelector("[data-happiness-outlook]");
+  happiness.hidden = outlook.happiness_pass == null;
+  if (!happiness.hidden) setText(happiness, `${t("happinessOutlook")} · ${ballotChoices.map(choice =>
+    `${t(choice)} ${direction(outlook["happiness_" + choice])}`).join(" · ")}`);
 }
 
 function updateLiveTally(root, ballot) {
@@ -742,6 +769,223 @@ function tradePanel() {
   </section>`;
 }
 
+const personalAbilities = {
+  alien: ["행복도 감소", "Lower happiness", "세계 행복도를 15 낮춰요.", "Lower world happiness by 15."],
+  ai_robot: ["0점 보정", "Zero adjustment", "행복도를 0 방향으로 최대 15 움직여요.", "Move happiness toward 0 by up to 15."],
+  happiness_evangelist: ["행복도 정밀 상승", "Raise happiness precisely", "행복도를 100까지 최대 15 올려요.", "Raise happiness toward 100 by up to 15."],
+  berserker: ["행복도 폭발", "Happiness surge", "세계 행복도를 15 올려요.", "Raise world happiness by 15."],
+  industrial_spy: ["악재 정보 확인", "Reveal adverse news", "목표 종목이 하락할 다음 법안과 선택지를 나만 확인해요.", "Privately see the next bill and choice that would lower your target stock."],
+  balance_advocate: ["균형 조정", "Restore balance", "행복도를 50 방향으로 최대 15 움직여요.", "Move happiness toward 50 by up to 15."],
+};
+
+function abilityGoal() {
+  const current = state.happiness;
+  const ko = state.lang === "ko";
+  if (state.role === "industrial_spy" && state.roleTarget) {
+    const ticker = state.roleTarget;
+    const starting = stocks.find(stock => stock.ticker === ticker)?.price;
+    const now = quote(ticker);
+    if (starting) return ko
+      ? `${ticker} 목표 ₵${fmt(starting/5)} 이하 · 현재 ₵${fmt(now)}`
+      : `${ticker} target ≤ ₵${fmt(starting/5)} · Current ₵${fmt(now)}`;
+  }
+  const target = { alien: "0 미만", ai_robot: "0", happiness_evangelist: "100",
+    berserker: "101 이상", balance_advocate: "50", general_investor: "1–99" };
+  if (!target[state.role]) return "";
+  const localTarget = !ko && state.role === "alien" ? "< 0"
+    : !ko && state.role === "berserker" ? "≥ 101" : target[state.role];
+  const rankHint = state.role === "general_investor"
+    ? ko ? " · 일반 투자자 중 자산 1위" : " · Lead General Investors in assets" : "";
+  return ko ? `행복도 목표 ${localTarget} · 현재 ${fmt(current)}${rankHint}`
+    : `Happiness goal ${localTarget} · Current ${fmt(current)}${rankHint}`;
+}
+
+function abilityPanel() {
+  return `<section class="ability-panel panel" aria-labelledby="ability-title">
+    <div class="panel-title" id="ability-title">${t("abilityTitle")}</div>
+    <strong data-ability-name></strong>
+    <p data-ability-goal></p>
+    <p data-ability-detail></p>
+    <button class="ability-button" data-action="use-ability" disabled hidden></button>
+    <p data-ability-effect hidden role="status"></p>
+  </section>`;
+}
+
+function updateAbility(root) {
+  const panel = root.querySelector(".ability-panel");
+  if (!panel) return;
+  const power = personalAbilities[state.role];
+  const offset = state.lang === "ko" ? 0 : 1;
+  const ability = state.gameState?.ability;
+  const button = panel.querySelector('[data-action="use-ability"]');
+  button.hidden = !power;
+  button.disabled = !power || !ability?.enabled || ability?.used || !!abilityRequest || !canEnterMatch(state.gameState);
+  setText(button, ability?.used ? t("abilityUsed") : t("abilityUse"));
+  setText(panel.querySelector("[data-ability-name]"), power ? power[offset] : state.role ? roleLabel(state.role) : "");
+  setText(panel.querySelector("[data-ability-goal]"), abilityGoal());
+  setText(panel.querySelector("[data-ability-detail]"), power ? `${power[offset+2]} ${t(ability?.enabled ? "abilityOnce" : "abilityNext")}`
+    : t(state.role ? "abilityNone" : "abilityDraw"));
+  const result = panel.querySelector("[data-ability-effect]");
+  const effect = ability?.effect;
+  result.hidden = !effect;
+  if (effect?.kind === "happiness") {
+    setText(result, `${t("happiness")} ${effect.delta > 0 ? "+" : ""}${fmt(effect.delta)}`);
+  } else if (effect?.kind === "intel") {
+    const bill = bills[effect.round-1];
+    const title = state.lang === "ko" ? bill?.titleKo : bill?.titleEn;
+    setText(result, `${t("privateIntel")} · #${effect.round} ${title ?? ""} · ${effect.ticker} ${t(effect.choice)} ${effect.change_percent}%`);
+  }
+}
+
+async function useAbility() {
+  if (!state.lobbyId || !state.gameState?.ability?.enabled || state.gameState.ability.used
+      || !canEnterMatch(state.gameState) || abilityRequest) return;
+  const request = { lobbyId: state.lobbyId };
+  abilityRequest = request;
+  updateAbility(document);
+
+  try {
+    const { data, error } = await supabase.rpc("mad_world_use_ability", { p_lobby_id: request.lobbyId });
+    if (request.lobbyId !== state.lobbyId) return;
+    if (error) {
+      const localized = {
+        "Ability has no effect right now": t("abilityNoEffect"),
+        "No upcoming adverse vote to reveal": t("abilityNoIntel"),
+        "Ability already used": t("abilityUsed"),
+      };
+      flash(localized[error.message] ?? error.message);
+    } else if (data) state.gameState.ability = data;
+    await syncGameState(false);
+  } finally {
+    if (abilityRequest === request) abilityRequest = null;
+    if (state.lobbyId === request.lobbyId) render();
+  }
+}
+
+function chatPanel() {
+  return `<section class="chat-panel panel">
+    <button type="button" data-action="toggle-chat" class="chat-toggle" aria-expanded="false" aria-controls="match-chat-body">
+      <span>${t("chatTitle")}</span><b data-chat-unread hidden></b><span aria-hidden="true" data-chat-chevron>▾</span>
+    </button>
+    <div id="match-chat-body" hidden>
+      <div class="chat-log" data-chat-log role="log" aria-label="${t("chatTitle")}" tabindex="0"></div>
+      <form class="chat-form" data-chat-form>
+        <input name="message" aria-label="${t("chatPlaceholder")}" maxlength="180"
+          placeholder="${t("chatPlaceholder")}" autocomplete="off" value="${safe(chat.draft)}" required />
+        <button type="submit">${t("chatSend")}</button>
+      </form>
+    </div>
+  </section>`;
+}
+
+function resetChat(lobbyId) {
+  Object.assign(chat, { lobbyId, open: false, messages: [], seen: 0, rendered: null,
+    nextFetch: 0, fetching: false, sending: false, draft: "" });
+}
+
+function chatBotText(bot) {
+  const arrow = bot.direction > 0 ? "↑" : bot.direction < 0 ? "↓" : "→";
+  const choice = t(bot.choice);
+  if (state.lang === "ko") {
+    if (bot.angle === "cool") return `지금 행복도를 더 올리는 건 위험하다고 봐. 나는 ${choice}.`;
+    if (bot.angle === "raise") return `행복도가 이대로면 아쉬워. 이번엔 ${choice} 쪽이야.`;
+    if (bot.angle === "steady") return `행복도를 크게 흔들 이유가 있나? 나는 ${choice}.`;
+    return bot.round % 2 ? `#${bot.round}는 ${choice} 쪽이야. ${bot.ticker} ${arrow} 쪽으로 보고 있어.`
+      : `이번엔 ${choice}에 한 표. ${bot.ticker} 반응은 ${arrow}로 예상해.`;
+  }
+  if (bot.angle === "cool") return `I wouldn't push happiness any higher right now. I'm picking ${choice}.`;
+  if (bot.angle === "raise") return `I'd aim for higher happiness here. I'm leaning ${choice}.`;
+  if (bot.angle === "steady") return `Why move happiness so far from here? I'm voting ${choice}.`;
+  return bot.round % 2 ? `On #${bot.round}, I'm leaning ${choice}. I expect ${bot.ticker} ${arrow}.`
+    : `My pick is ${choice} this round. I'm watching ${bot.ticker} ${arrow}.`;
+}
+
+function updateChat(root) {
+  const toggle = root.querySelector('[data-action="toggle-chat"]');
+  if (!toggle) return;
+  const body = root.querySelector("#match-chat-body");
+  const badge = root.querySelector("[data-chat-unread]");
+  const log = root.querySelector("[data-chat-log]");
+  toggle.setAttribute("aria-expanded", String(chat.open));
+  setText(toggle.querySelector("[data-chat-chevron]"), chat.open ? "▴" : "▾");
+  body.hidden = !chat.open;
+  if (chat.open && chat.messages.length) chat.seen = chat.messages.at(-1).id;
+  const unread = chat.messages.filter(message => message.id > chat.seen && !message.mine).length;
+  badge.hidden = unread === 0;
+  setText(badge, fmt(unread));
+  root.querySelector("[data-chat-form] button").disabled = chat.sending;
+
+  if (!chat.open || chat.rendered?.log === log && chat.rendered?.messages === chat.messages) return;
+  const nearBottom = chat.rendered?.log !== log || log.scrollHeight-log.scrollTop-log.clientHeight < 32;
+  if (!chat.messages.length) {
+    log.replaceChildren(document.createTextNode(t("chatEmpty")));
+  } else {
+    const lastId = chat.rendered?.log === log && chat.rendered.messages.length
+      ? chat.rendered.messages.at(-1).id : 0;
+    if (!lastId) log.replaceChildren();
+    const firstId = chat.messages[0].id;
+    for (const child of [...log.children]) if (Number(child.dataset.messageId) < firstId) child.remove();
+    for (const message of chat.messages.filter(message => message.id > lastId)) {
+      const row = document.createElement("p");
+      row.dataset.messageId = message.id;
+      if (message.bot) row.className = "chat-bot";
+      const name = document.createElement("b");
+      name.textContent = message.nickname + (message.mine ? ` · ${t("currentPlayer")}` : "");
+      const text = document.createElement("span");
+      text.textContent = message.bot ? chatBotText(message.bot) : message.body;
+      row.append(name, text);
+      log.append(row);
+    }
+  }
+  chat.rendered = { log, messages: chat.messages };
+  if (nearBottom) log.scrollTop = log.scrollHeight;
+}
+
+async function refreshChat(force = false) {
+  if (!supabase || !state.lobbyId || state.screen !== "game" || document.visibilityState !== "visible") return;
+  if (chat.lobbyId !== state.lobbyId) resetChat(state.lobbyId);
+  if (chat.fetching || (!force && Date.now() < chat.nextFetch)) return;
+  const lobbyId = state.lobbyId;
+  chat.fetching = true;
+  chat.nextFetch = Date.now() + (chat.open ? 1000 : 2500);
+  try {
+    const { data, error } = await supabase.rpc("mad_world_get_chat", { p_lobby_id: lobbyId });
+    if (!error && chat.lobbyId === lobbyId && Array.isArray(data)
+        && chat.messages.at(-1)?.id !== data.at(-1)?.id) {
+      chat.messages = data;
+      updateChat(document);
+    }
+  } finally {
+    if (chat.lobbyId === lobbyId) chat.fetching = false;
+  }
+}
+
+async function sendChat(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const input = form.elements.message;
+  const message = input.value.trim();
+  if (!message || chat.sending || !state.lobbyId) return;
+  const lobbyId = state.lobbyId;
+  chat.sending = true;
+  updateChat(document);
+  try {
+    const { error } = await supabase.rpc("mad_world_send_chat", { p_lobby_id: lobbyId, p_text: message });
+    if (lobbyId !== state.lobbyId) return;
+    if (error) flash(error.message === "Wait a moment before sending another message" ? t("chatWait") : error.message);
+    else {
+      if (chat.draft.trim() === message) chat.draft = "";
+      if (input.value.trim() === message) input.value = "";
+      await refreshChat(true);
+    }
+  } finally {
+    if (chat.lobbyId === lobbyId) {
+      chat.sending = false;
+      updateChat(document);
+    }
+  }
+}
+
 function happinessPanel() {
   return `<section class="happiness-panel panel">
     <div class="panel-title">${t("happiness")}</div>
@@ -779,8 +1023,12 @@ function gameScreen() {
       <section class="ballot-column">
         <div class="breaking-news"><span>${t("news")}</span><b data-game-news></b></div>
         ${ballotPanel()}
+        ${chatPanel()}
       </section>
-      ${happinessPanel()}
+      <div class="world-column">
+        ${abilityPanel()}
+        ${happinessPanel()}
+      </div>
       ${marketPanel()}
       <aside class="portfolio-panel panel">
         <div><small>${t("portfolio")}</small><strong class="asset-value" data-game-assets></strong></div>
@@ -789,13 +1037,21 @@ function gameScreen() {
     </div>
   </main>`;
 }
+function updateBreakingNews(root) {
+  const game = state.gameState;
+  const event = game?.ability_event;
+  const last = game?.last_result;
+  const news = event && serverNow()-Date.parse(event.at) < 6500
+    ? `${t("abilityNews")} · ${t("happiness")} ${event.delta > 0 ? "+" : ""}${fmt(event.delta)}`
+    : last
+      ? `${state.lang === "ko" ? "법안" : "Bill"} #${last.round}: ${t(last.choice)} · ${t("happiness")} ${last.happiness_change > 0 ? "+" : ""}${last.happiness_change}`
+      : state.lang === "ko" ? "첫 투표 결과를 기다리는 중" : "Waiting for the first bill to settle";
+  setText(root.querySelector("[data-game-news]"), news);
+}
+
 function updateGameView(root) {
   const game = state.gameState;
   const last = game?.last_result;
-  const news = last
-    ? `${state.lang === "ko" ? "법안" : "Bill"} #${last.round}: ${t(last.choice)} · ${t("happiness")} ${last.happiness_change > 0 ? "+" : ""}${last.happiness_change}`
-    : state.lang === "ko" ? "첫 투표 결과를 기다리는 중" : "Waiting for the first bill to settle";
-
   setText(root.querySelector("[data-game-participants]"), participantBreakdown(game?.human_count ?? 0, game?.bot_count ?? 0));
   setText(root.querySelector("[data-game-assets]"), `₵${fmt(assetValue())}`);
   setText(root.querySelector("[data-game-role]"), state.role
@@ -809,7 +1065,7 @@ function updateGameView(root) {
     impactBox.dataset.direction = delta > 0 ? "up" : delta < 0 ? "down" : "flat";
     setText(impactBox, `#${impact.round} · ${t("portfolioImpact")} ${delta > 0 ? "+" : delta < 0 ? "−" : ""}₵${fmt(Math.abs(delta))}`);
   }
-  setText(root.querySelector("[data-game-news]"), news);
+  updateBreakingNews(root);
   setText(root.querySelector("[data-world-happiness]"), fmt(state.happiness));
   const meter = root.querySelector(".happiness-gauge");
   const percentage = Math.max(0, Math.min(100, (state.happiness + 150) / 3));
@@ -842,6 +1098,8 @@ function updateGameView(root) {
   });
   updateTradeControls(root);
   updateBallotPanel(root, currentBallot());
+  updateAbility(root);
+  updateChat(root);
 }
 
 function resultsScreen() {
@@ -946,6 +1204,11 @@ function mountView(app, screens) {
     if (restoreQuantityFocus) quantityInput.focus({ preventScroll: true });
   }
   bindActions(app);
+  const chatForm = app.querySelector("[data-chat-form]");
+  if (chatForm) {
+    chatForm.addEventListener("submit", sendChat);
+    chatForm.elements.message.addEventListener("input", event => { chat.draft = event.target.value; });
+  }
 }
 
 async function initBackend() {
@@ -1083,7 +1346,7 @@ async function syncGameState(shouldRender=true) {
   }
   const fields = [
     "status", "round_number", "voting_open", "vote_deadline", "happiness", "market",
-    "player_count", "human_count", "bot_count", "my_vote", "cash", "holdings", "last_result", "portfolio_impact", "market_outlooks",
+    "player_count", "human_count", "bot_count", "my_vote", "cash", "holdings", "last_result", "portfolio_impact", "market_outlooks", "ability", "ability_event",
   ];
   const changed = !previous || fields.some(key => JSON.stringify(previous[key]) !== JSON.stringify(data[key]));
   if (data.status === "finished") {
@@ -1115,10 +1378,15 @@ function tickLiveClocks() {
     const ballot = currentBallot();
     if (state.ballotKey !== ballotKey(ballot)) updateBallotPanel(document, ballot);
     void refreshLiveTally(ballot);
+    void refreshChat();
+    updateBreakingNews(document);
     setText(document.querySelector('[data-live-timer="game"]'), clockText(timeLeft(game?.ends_at)));
     setText(document.querySelector('[data-live-timer="vote"]'),
       ballot.phase === "counting" ? "00:00" : clockText(timeLeft(ballot.deadline)));
-    if (timeLeft(game?.ends_at) === 0) updateTradeControls(document);
+    if (timeLeft(game?.ends_at) === 0) {
+      updateTradeControls(document);
+      updateAbility(document);
+    }
   }
 }
 function startLiveLoops() {
@@ -1162,6 +1430,7 @@ function resetLobby() {
   state.role = null;
   state.roleTarget = null;
   liveTally = null;
+  resetChat(null);
   localStorage.removeItem("mad-world-lobby");
 }
 
@@ -1195,6 +1464,7 @@ async function joinRoom(serverSlug) {
     state.role = null;
     state.roleTarget = null;
     liveTally = null;
+    resetChat(joined.lobby_id);
     state.happiness = 50;
     state.cash = 1000000;
     state.holdings = {};
@@ -1351,6 +1621,15 @@ function bindActions(root) {
       return;
     }
     if (action === "vote") { void submitVote(el.dataset.vote, Number(el.dataset.round)); return; }
+    if (action === "use-ability") { void useAbility(); return; }
+    if (action === "toggle-chat") {
+      const open = !chat.open;
+      if (chat.lobbyId !== state.lobbyId) resetChat(state.lobbyId);
+      chat.open = open;
+      updateChat(document);
+      if (open) void refreshChat(true);
+      return;
+    }
     if (action === "trade-quantity") {
       state.tradeQuantity = el.dataset.quantity;
       root.querySelector("#trade-quantity").value = state.tradeQuantity;
